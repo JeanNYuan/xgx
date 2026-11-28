@@ -17,6 +17,12 @@
    alpha 越大跟随越快（1.0 = 不滤波）。0.35 约 2~3 帧时间常数。 */
 #define OMEGA_FILTER_ALPHA  0.35f
 
+/* ---- 十字处理流程：停车 → 等 1s → 直行 500mm → 恢复循线 ---- */
+#define CROSS_WAIT_MS     1000U     /* 检测到十字后停车等待 */
+#define CROSS_DRIVE_MM    500.0f    /* 直行距离，用轮速反馈积分计量 */
+#define CROSS_DRIVE_SPEED 180.0f    /* 直行速度 mm/s（比循线略慢，稳） */
+#define CROSS_TIMEOUT_MS  8000U     /* 流程兜底超时，防卡死 */
+
 volatile LineFollowStatus line_follow;
 
 static UART_HandleTypeDef *vision_uart;
@@ -35,6 +41,10 @@ static bool fresh_sample;
 static uint32_t last_run_ms;
 static uint32_t last_steer_ms;
 static float omega_filtered;   /* 一阶低通后的转向角速度 rad/s */
+
+/* 十字流程状态：0=不在十字流程，1=停车等待，2=直行中 */
+static uint8_t cross_phase;
+static uint32_t cross_phase_ms;
 
 static void ArmReceive(void)
 {
@@ -87,12 +97,20 @@ static void Hold(LineFollowState state)
     line_follow.state = state;
 }
 
-/* 当前阶段完全忽略十字：只计数，不 disarm、不停机。
-   原实现会 armed=false，导致后续所有不带十字标志的 STEER 帧被 OnSteer
-   过滤掉，steer 冻结不动——这是"407 一直发同一个值"的根因。 */
+/* 十字事件：启动"停车→等1s→直行500mm→恢复循线"流程。
+   只在没在流程中时触发，避免重复十字事件打断当前流程。 */
 static void OnCross(void)
 {
     ++line_follow.cross_count;
+    if (cross_phase == 0U && armed)
+    {
+        cross_phase = 1U;
+        cross_phase_ms = HAL_GetTick();
+        Chassis_Stop();
+        (void)Zdt42_StopAllFast();
+        omega_filtered = 0.0f;
+        line_follow.state = LINE_FOLLOW_CROSS;
+    }
 }
 
 static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)
@@ -247,6 +265,7 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
+    cross_phase = 0U;        /* 清掉十字流程状态 */
     omega_filtered = 0.0f;   /* 重启时清掉滤波状态，避免残留旧转向 */
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
@@ -288,6 +307,38 @@ void LineFollow_Update(void)
     {
         return;
     }
+
+    /* ---- 十字流程：停车 → 等 1s → 直行 500mm → 恢复循线 ----
+       流程期间不处理 STEER、不下发循线速度，独占底盘控制权。 */
+    if (cross_phase != 0U)
+    {
+        const uint32_t elapsed = now - cross_phase_ms;
+        if (cross_phase == 1U)   /* 停车等待 */
+        {
+            if (elapsed >= CROSS_WAIT_MS)
+            {
+                cross_phase = 2U;
+                cross_phase_ms = now;
+                Chassis_ResetOdo();
+                omega_filtered = 0.0f;
+            }
+        }
+        else if (cross_phase == 2U)   /* 直行到 500mm */
+        {
+            ChassisVelocity straight = {CROSS_DRIVE_SPEED, 0.0f, 0.0f};
+            Chassis_SetVelocity(&straight);
+            if (Chassis_GetOdoMm() >= CROSS_DRIVE_MM || elapsed >= CROSS_TIMEOUT_MS)
+            {
+                cross_phase = 0U;          /* 恢复循线 */
+                omega_filtered = 0.0f;
+                stream_seen = false;       /* 下一帧 STEER 重新计时，防误判断流 */
+                fresh_sample = false;
+                line_follow.state = LINE_FOLLOW_WAIT_STREAM;
+            }
+        }
+        return;   /* 流程期间不碰 $RUN / STEER / 循线速度 */
+    }
+
     /* K230 上电比 F407 慢：上电瞬间发出去的 $RUN 会丢在串口线上。
        收到第一帧有效 STEER 流（stream_seen）之前，按 RUN_RETRY_MS 周期
        反复发 $RUN，直到 K230 真正回应。K230 侧对重复 $RUN 是忽略处理，

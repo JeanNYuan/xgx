@@ -57,4 +57,11 @@ void Chassis_StartWheelTest(void);
 /* True once all four motors are online, enabled and free of stall flags. */
 bool Chassis_IsReady(void);
 
+/* ---- Odometry (wheel-feedback integrated forward distance) --------------
+   Chassis_ResetOdo() zeroes the accumulated distance; Chassis_GetOdoMm()
+   returns the mean forward distance travelled by the four wheels since then
+   (mm, signed). Updated by Chassis_Update() from each motor's speed feedback. */
+void Chassis_ResetOdo(void);
+float Chassis_GetOdoMm(void);
+
 #endif

@@ -82,6 +82,10 @@ static int32_t wheel_rpm[WHEEL_COUNT];
 static uint8_t dispatch_index;
 static uint32_t last_dispatch_ms;
 
+/* Odometry: mean forward distance integrated from motor speed feedback. */
+static float odo_mm;
+static uint32_t odo_last_ms;
+
 static bool selftest_active;
 static bool selftest_started;
 static uint32_t selftest_started_ms;
@@ -389,6 +393,45 @@ void Chassis_Update(void)
     /* The driver must be pumped on every pass, never delayed. */
     Zdt42_Poll();
 
+    /* Odometry: integrate each wheel's feedback rpm over elapsed time.
+       mean forward distance = avg(rpm) * (2*pi*r/60) * dt, r = diameter/2. */
+    {
+        const uint32_t now = HAL_GetTick();
+        if (odo_last_ms == 0U)
+        {
+            odo_last_ms = now;
+        }
+        else
+        {
+            const float dt = (float)(now - odo_last_ms) / 1000.0f;
+            odo_last_ms = now;
+            if (dt > 0.0f && dt < 0.5f)
+            {
+                float rpm_sum = 0.0f;
+                uint8_t valid = 0U;
+                for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
+                {
+                    const uint8_t addr = WHEEL_ADDRESS[i];
+                    const volatile Zdt42Status *st = &zdt42_status[addr - 1U];
+                    if (st->online != 0U &&
+                        (now - st->updated_ms) < CHASSIS_STATUS_STALE_MS)
+                    {
+                        /* motor_sign already folds the mounting direction; undo it
+                           so all four contribute with the same body-forward sign. */
+                        rpm_sum += (float)st->speed_rpm * (float)motor_sign[addr - 1U];
+                        ++valid;
+                    }
+                }
+                if (valid > 0U)
+                {
+                    const float mm_per_rpm_s =
+                        3.14159265f * CHASSIS_WHEEL_DIAMETER_MM / 60.0f;
+                    odo_mm += (rpm_sum / valid) * mm_per_rpm_s * dt;
+                }
+            }
+        }
+    }
+
     if (disable_latched)
     {
         return;
@@ -481,4 +524,15 @@ void Chassis_Update(void)
 
     SolveWheelRpm(&target);
     Chassis_Dispatch();
+}
+
+void Chassis_ResetOdo(void)
+{
+    odo_mm = 0.0f;
+    odo_last_ms = HAL_GetTick();
+}
+
+float Chassis_GetOdoMm(void)
+{
+    return odo_mm;
 }

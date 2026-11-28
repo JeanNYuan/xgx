@@ -92,7 +92,7 @@ STEER_MAX = 1000
 STEER_P = 20   # 转弯系数，用户指定从 24 回调到 20
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
-IGNORE_CROSS         = True  # ★第一步先忽略十字：不检测、不 report、不自停，照常循线
+IGNORE_CROSS         = False  # ★十字检测开启：检测到发 $CROSS，主控执行停车-等待-直行流程
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
@@ -998,8 +998,9 @@ def run_refcar(pl, uart, proto):
                             uart.write(proto.steer(0, 0x01))  # 十字当下直行，flags.bit0=1
                         except Exception:
                             pass
-                        # ★不 self-stop：当前阶段"忽略十字照常直行"，继续采图循线。
-                        #   （原 v1.1 是 running=False 停机，导致画面冻结在十字后第一帧）
+                        # ★不自停：继续采图发 STEER。主控收到 $CROSS 后会独占底盘
+                        #   执行"停车→等1s→直行500mm"，期间忽略这里发的 STEER。
+                        #   （不能 self-stop，否则画面冻结在十字后第一帧）
             else:
                 cross_start_ms = 0
                 if not cross_armed:
