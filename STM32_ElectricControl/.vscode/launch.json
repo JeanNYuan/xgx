@@ -1,0 +1,49 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "EmberProbe - 烧录并调试 ZDT42_VISION",
+            "type": "emberprobe",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/MDK-ARM",
+            "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.axf",
+            "loadFiles": [
+                {
+                    "file": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.hex",
+                    "format": "hex"
+                }
+            ],
+            "preLaunchTask": "Keil: build ZDT42_VISION",
+            "runToEntryPoint": "main"
+        },
+        {
+            "name": "EmberProbe - 附加 ZDT42_VISION",
+            "type": "emberprobe",
+            "request": "attach",
+            "cwd": "${workspaceFolder}/MDK-ARM",
+            "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.axf"
+        },
+        {
+            "name": "EmberProbe - 烧录并调试 ZDT42_CAN1",
+            "type": "emberprobe",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/MDK-ARM",
+            "executable": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.axf",
+            "loadFiles": [
+                {
+                    "file": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.hex",
+                    "format": "hex"
+                }
+            ],
+            "preLaunchTask": "Keil: build ZDT42_CAN1",
+            "runToEntryPoint": "main"
+        },
+        {
+            "name": "EmberProbe - 附加 ZDT42_CAN1",
+            "type": "emberprobe",
+            "request": "attach",
+            "cwd": "${workspaceFolder}/MDK-ARM",
+            "executable": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.axf"
+        }
+    ]
+}

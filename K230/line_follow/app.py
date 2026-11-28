@@ -1,0 +1,1156 @@
+# -*- coding: utf-8 -*-
+# ============================================================
+# 寻线循迹 App v9-slim（工创赛）
+# 赛道逻辑：环形固定路线。转弯=误差闭环自然转向（每 20ms 发转向
+#           指令值，弯道/直道全覆盖）；前 3 个十字=触发拿物块进度，
+#           后 3 个十字=触发放物块进度（只报事件，行为仍是直行）。
+#           物块识别由另一块板+另一摄像头负责。
+# 职责边界：本机只干两件事——循线出转向指令值 + 十字事件上报。
+# 精简自参考项目 ll-xuyan/k230-dual-line-track-car：
+#   保留 = 灰度 ROI 循线、误差滤波、历史轨迹拟合
+#   砍掉 = AI kmodel 检测（物块/灯/终点）、障碍蜂鸣、标牌转弯指令、
+#          deploy_config/kmodel 依赖（SD 卡不再需要模型目录）
+# 串口 = AA55 二进制协议 v1.0（v7.1 已通过 10 项单测的实现）：
+#   AA 55 | LEN | CMD | SEQ | PAYLOAD | CRC8(poly 0x07)，小端
+#   发送 0x22 STEER  每 20ms：steer i16(-1000~1000, 负=左转 正=右转)
+#                            + flags u8(bit0=十字事件 bit1=丢线)
+#   发送 0x2F PONG   收到 0x3F PING 立即回（调试用）
+#   接收 0x20 CTRL   1=暂停输出 2=恢复 3=重载标定
+# ★★ 主控触发式（2026-11-26）：默认待命不跑、不采图、不发 STEER ★★
+#   主控→K230: 文本 `$RUN\n` = 开始/继续寻线；`$STOP\n` = 停机待命
+#   K230→主控: 文本 `$CROSS,<n>\n` = 十字事件(连续检测 0.2 秒确认)，
+#              发完自动停机待命(交主控+物块板接管)；其余时间发 0x22 STEER
+#   ★ 阶段1~3(拿物块)期间主控不发 $RUN，循线板保持待命，不参与
+# GUI = 我们 v7.1 的 BaseApp 外壳：launcher 图标 + 触摸返回 + 崩溃弹窗(error_log.txt)
+# ============================================================
+import lvgl as lv
+import os, sys, gc, time, _thread, struct
+from ybMain.base_app import BaseApp
+from machine import TOUCH
+import image
+from media.sensor import *      # 外壳 OSD 提交用（只 show_image，不 init，与 launcher 显示栈共存）
+from media.display import *
+from media.media import *
+
+tp = TOUCH(0)   # 触摸（返回 launcher 用）
+
+PRINT_DEBUG = False
+
+USE_LAST_ERROR_WHEN_LOST = True
+MAX_LOST_KEEP_FRAMES = 5
+
+UART_SEND_INTERVAL_MS = 20
+
+# ---- SD 卡实时调试日志（跑完拔卡拿出来分析）----
+DEBUG_LOG_ENABLE   = True
+DEBUG_LOG_PATH     = "/sdcard/line_debug.csv"
+DEBUG_LOG_INTERVAL = 50      # ms，50=20Hz；改小更密但更占 SD 卡 IO
+_debug_log_init    = False
+_debug_log_last    = 0
+
+
+def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
+              flags, thr, fit, lost, cross, fiterr):
+    """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
+    global _debug_log_init, _debug_log_last
+    if not DEBUG_LOG_ENABLE:
+        return
+    if not _debug_log_init:
+        try:
+            with open(DEBUG_LOG_PATH, "w") as f:
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr\n")
+            _debug_log_init = True
+            _debug_log_last = -DEBUG_LOG_INTERVAL
+        except Exception:
+            return
+    if time.ticks_diff(now_ms, _debug_log_last) < DEBUG_LOG_INTERVAL:
+        return
+    _debug_log_last = now_ms
+    try:
+        with open(DEBUG_LOG_PATH, "a") as f:
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s\n" %
+                    (now_ms, int(fps),
+                     -1 if line_x is None else line_x,
+                     -9999 if raw_error is None else raw_error,
+                     -9999 if send_error is None else send_error,
+                     steer, place, flags,
+                     -1 if thr is None else thr,
+                     1 if fit else 0, lost, cross,
+                     -9999 if fiterr is None else fiterr))
+    except Exception:
+        pass
+
+
+HISTORY_BUFFER_SIZE = 10
+FIT_MODE_MAX_FRAMES = 50
+
+# ---- 转向指令值映射（K230 端算好 PID 输出，电控直接执行）----
+# steer = 平滑误差 × STEER_P，限幅 ±STEER_MAX
+# 平滑误差范围约 ±80（raw ±320px × ERROR_GAIN 0.25 + 限速滤波）
+# STEER_P=12 → 全屏偏差 ≈ ±960，满量程打满。整定就调这一个数。
+STEER_MAX = 1000
+STEER_P = 14   # 21:10 提速180后转弯半径偏大，温和上调 12→14 try；别一步到18防饱和
+
+# ---- 十字事件参数（★当前阶段：完全忽略十字）----
+IGNORE_CROSS         = True  # ★第一步先忽略十字：不检测、不 report、不自停，照常循线
+CROSS_HOLD_MS        = 200
+CROSS_REARM_FRAMES   = 5
+CROSS_EVENT_HOLD_MS  = 300
+
+# ---- 主控触发式启停（文本指令）----
+# $RUN 开始/继续寻线；$STOP 停机待命。默认待命。
+RUN_TEXT_BUF = ""            # 文本指令接收缓冲（与 AA55 二进制流分开处理）
+
+
+# =====================================================
+# 灰度巡线参数
+# =====================================================
+BASE_WIDTH = 640
+BASE_HEIGHT = 480
+
+BLACK_GRAY_THRESHOLD = 50       # 初值，主循环每帧由 Otsu 自适应更新
+
+SCAN_X_STEP = 5
+SCAN_H_STEP = 8
+
+MIN_LINE_POINTS = 5
+
+# ★ 单线赛道适配（模拟验证版）：底部中央单 ROI 直接找线中心，
+#   替换参考项目的双线 ROI + LINE_SPACE 虚拟中线（我们赛道只有一条胶带）
+LINE_ROI_BASE = (60, 400, 520, 80)
+HORIZONTAL_ROI_BASE = (270, 20, 100, 100)
+
+CALIB_CENTER_BASE = 320
+
+# ---- Otsu 自适应阈值（PC 模拟证明固定 50 在实际画面下完全失效）----
+# 参考找线函数内部灰度公式 = (R+2G+B)>>2，阈值必须同空间；
+# CanMV get_histogram 对 RGB888 支持不确定 → 手写采样直方图 Otsu（同一灰度空间）
+GRAY_THRESH = 60                # Otsu 失败兜底
+OTSU_SAMPLE_ROI = (60, 300, 520, 180)   # 采样区：底部找线区+背景（线/地面分布足够）
+OTSU_STEP = 10                  # 采样步长（10x10 → 约 936 点，均摊成本低）
+OTSU_INTERVAL = 4               # 每 4 帧重算一次，EMA 平滑，其余帧沿用
+_otsu_cnt = 0
+_otsu_thr = None
+
+
+# =====================================================
+# E 值缩放和平滑参数
+# =====================================================
+ERROR_GAIN_NUM = 25
+ERROR_GAIN_DEN = 100
+
+ERROR_FILTER_NUM = 20
+ERROR_FILTER_DEN = 100
+
+ERROR_MAX_STEP = 6   # 回退 180mm/s：误差单帧变化上限 6，防转向慢半拍
+
+
+# =====================================================
+# 显示与绘图开关
+# =====================================================
+DRAW_LINE_INFO = True
+
+rgb888p_size = [640, 480]   # launcher 的 PipeLine AI 通道就是 640x480
+
+
+# =====================================================
+# 串口打包
+# =====================================================
+def crc8(data):
+    """CRC8: poly=0x07 init=0x00 不反转，覆盖 LEN~PAYLOAD"""
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            if crc & 0x80:
+                crc = ((crc << 1) ^ 0x07) & 0xFF
+            else:
+                crc = (crc << 1) & 0xFF
+    return crc
+
+
+class Proto(object):
+    """AA55 二进制协议 v1.0：组帧(发送) + 字节流状态机(接收)"""
+
+    def __init__(self):
+        self.seq = 0
+        self.rx_state = 0        # 0找AA 1找55 2读LEN 3收负载+CRC
+        self.rx_len = 0
+        self.rx_buf = bytearray()
+
+    # ---- 发送 ----
+    def _frame(self, cmd, payload=b""):
+        self.seq = (self.seq + 1) & 0xFF
+        body = bytes([len(payload), cmd, self.seq]) + payload
+        return b"\xAA\x55" + body + bytes([crc8(body)])
+
+    def steer(self, value, flags):
+        """0x22 STEER: steer i16(-1000~1000 负=左转 正=右转) + flags u8
+        flags: bit0=十字事件 bit1=丢线"""
+        v = min(STEER_MAX, max(-STEER_MAX, int(value)))
+        return self._frame(0x22, struct.pack("<hB", v, flags & 0xFF))
+
+    def pong(self, ts, state):
+        """0x2F PONG: ts u16, state u8"""
+        return self._frame(0x2F, struct.pack("<HB", ts & 0xFFFF, state & 0xFF))
+
+    def cross_text(self, n):
+        """★十字事件文本帧（主控好解析）：$CROSS,<n>\n"""
+        return ("$CROSS,%d\n" % n).encode()
+
+    # ---- 接收（非阻塞字节流喂入，返回 [(cmd, payload), ...]） ----
+    def feed(self, data):
+        out = []
+        for b in data:
+            if self.rx_state == 0:
+                if b == 0xAA:
+                    self.rx_state = 1
+            elif self.rx_state == 1:
+                if b == 0x55:
+                    self.rx_state = 2
+                elif b != 0xAA:
+                    self.rx_state = 0
+            elif self.rx_state == 2:
+                if b > 32:               # LEN 越界：丢弃帧，从下一字节重搜头
+                    self.rx_state = 0
+                else:
+                    self.rx_len = b
+                    self.rx_buf = bytearray()
+                    self.rx_state = 3
+            elif self.rx_state == 3:
+                self.rx_buf.append(b)
+                # 需收满 CMD(1)+SEQ(1)+PAYLOAD(len)+CRC(1) = len+3 字节
+                if len(self.rx_buf) >= self.rx_len + 3:
+                    self.rx_state = 0
+                    cmd = self.rx_buf[0]
+                    seq = self.rx_buf[1]
+                    payload = bytes(self.rx_buf[2:2 + self.rx_len])
+                    crc = self.rx_buf[2 + self.rx_len]
+                    if crc == crc8(bytes([self.rx_len, cmd, seq]) + payload):
+                        out.append((cmd, payload))
+                    # CRC 失败：从下一字节继续搜同步头（状态已归 0）
+        return out
+
+
+# =====================================================
+# E 处理函数
+# =====================================================
+def process_error(raw_error, last_error):
+    if raw_error is None:
+        return None
+
+    raw_error = int(raw_error)
+    last_error = int(last_error)
+
+    target_error = raw_error * ERROR_GAIN_NUM // ERROR_GAIN_DEN
+
+    filtered_error = last_error + (
+        (target_error - last_error) * ERROR_FILTER_NUM // ERROR_FILTER_DEN
+    )
+
+    delta = filtered_error - last_error
+
+    if delta > ERROR_MAX_STEP:
+        filtered_error = last_error + ERROR_MAX_STEP
+    elif delta < -ERROR_MAX_STEP:
+        filtered_error = last_error - ERROR_MAX_STEP
+
+    return int(filtered_error)
+
+
+# =====================================================
+# 历史轨迹拟合函数
+# =====================================================
+def fit_virtual_error(history_buffer):
+    if not history_buffer:
+        return 0
+
+    total_weight = 0
+    weighted_sum = 0
+
+    for i, error in enumerate(history_buffer):
+        weight = i + 1
+        weighted_sum += error * weight
+        total_weight += weight
+
+    return weighted_sum // total_weight
+
+
+# =====================================================
+# 图像格式判断
+# =====================================================
+def get_img_info(img):
+    shape = img.shape
+
+    if len(shape) == 3 and shape[0] == 3:
+        cam_h = shape[1]
+        cam_w = shape[2]
+        layout = 0
+        return cam_w, cam_h, layout
+
+    if len(shape) == 3 and shape[2] == 3:
+        cam_h = shape[0]
+        cam_w = shape[1]
+        layout = 1
+        return cam_w, cam_h, layout
+
+    return rgb888p_size[0], rgb888p_size[1], 0
+
+
+def scale_roi(roi, sx, sy):
+    x, y, w, h = roi
+
+    return (
+        int(x * sx),
+        int(y * sy),
+        int(w * sx),
+        int(h * sy)
+    )
+
+
+def limit_roi(roi, cam_w, cam_h):
+    x, y, w, h = roi
+
+    if x < 0:
+        x = 0
+    if y < 0:
+        y = 0
+
+    if x >= cam_w:
+        x = cam_w - 1
+    if y >= cam_h:
+        y = cam_h - 1
+
+    if x + w > cam_w:
+        w = cam_w - x
+    if y + h > cam_h:
+        h = cam_h - y
+
+    if w < 1:
+        w = 1
+    if h < 1:
+        h = 1
+
+    return x, y, w, h
+
+
+# =====================================================
+# 灰度巡线核心
+# =====================================================
+def get_vertical_line_position_from_gray(img, roi, layout):
+    x, y, w, h = roi
+
+    scan_ys = [
+        y + h * 2 // 3,
+        y + h * 3 // 4,
+        y + h * 7 // 8
+    ]
+
+    center_sum = 0
+    weight_sum = 0
+
+    x_end = x + w
+
+    if layout == 0:
+        for yy in scan_ys:
+            in_run = False
+            run_start = 0
+            run_count = 0
+
+            best_start = 0
+            best_count = 0
+
+            for xx in range(x, x_end, SCAN_X_STEP):
+                r = int(img[0, yy, xx])
+                g = int(img[1, yy, xx])
+                b = int(img[2, yy, xx])
+
+                gray = (r + (g << 1) + b) >> 2
+
+                if gray < BLACK_GRAY_THRESHOLD:
+                    if not in_run:
+                        in_run = True
+                        run_start = xx
+                        run_count = 1
+                    else:
+                        run_count += 1
+                else:
+                    if in_run:
+                        if run_count > best_count:
+                            best_count = run_count
+                            best_start = run_start
+
+                    in_run = False
+                    run_count = 0
+
+            if in_run:
+                if run_count > best_count:
+                    best_count = run_count
+                    best_start = run_start
+
+            if best_count >= MIN_LINE_POINTS:
+                center_x = best_start + (best_count * SCAN_X_STEP) // 2
+                center_sum += center_x * best_count
+                weight_sum += best_count
+
+    else:
+        for yy in scan_ys:
+            in_run = False
+            run_start = 0
+            run_count = 0
+
+            best_start = 0
+            best_count = 0
+
+            for xx in range(x, x_end, SCAN_X_STEP):
+                r = int(img[yy, xx, 0])
+                g = int(img[yy, xx, 1])
+                b = int(img[yy, xx, 2])
+
+                gray = (r + (g << 1) + b) >> 2
+
+                if gray < BLACK_GRAY_THRESHOLD:
+                    if not in_run:
+                        in_run = True
+                        run_start = xx
+                        run_count = 1
+                    else:
+                        run_count += 1
+                else:
+                    if in_run:
+                        if run_count > best_count:
+                            best_count = run_count
+                            best_start = run_start
+
+                    in_run = False
+                    run_count = 0
+
+            if in_run:
+                if run_count > best_count:
+                    best_count = run_count
+                    best_start = run_start
+
+            if best_count >= MIN_LINE_POINTS:
+                center_x = best_start + (best_count * SCAN_X_STEP) // 2
+                center_sum += center_x * best_count
+                weight_sum += best_count
+
+    if weight_sum <= 0:
+        return None
+
+    return center_sum // weight_sum
+
+
+def get_horizontal_line_from_gray(img, roi, layout):
+    x, y, w, h = roi
+
+    best_y = None
+    best_count = 0
+
+    x_end = x + w
+    y_end = y + h
+
+    if layout == 0:
+        for yy in range(y, y_end, SCAN_H_STEP):
+            black_count = 0
+
+            for xx in range(x, x_end, SCAN_H_STEP):
+                r = int(img[0, yy, xx])
+                g = int(img[1, yy, xx])
+                b = int(img[2, yy, xx])
+
+                gray = (r + (g << 1) + b) >> 2
+
+                if gray < BLACK_GRAY_THRESHOLD:
+                    black_count += 1
+
+            if black_count > best_count:
+                best_count = black_count
+                best_y = yy
+
+    else:
+        for yy in range(y, y_end, SCAN_H_STEP):
+            black_count = 0
+
+            for xx in range(x, x_end, SCAN_H_STEP):
+                r = int(img[yy, xx, 0])
+                g = int(img[yy, xx, 1])
+                b = int(img[yy, xx, 2])
+
+                gray = (r + (g << 1) + b) >> 2
+
+                if gray < BLACK_GRAY_THRESHOLD:
+                    black_count += 1
+
+            if black_count > best_count:
+                best_count = black_count
+                best_y = yy
+
+    min_black_count = max(6, (w // SCAN_H_STEP) // 3)
+
+    if best_count >= min_black_count:
+        return best_y
+
+    return None
+
+
+# =====================================================
+# ★ Otsu 自适应阈值（与找线函数同一灰度空间 (R+2G+B)>>2）
+# =====================================================
+def compute_otsu_threshold(img, roi, layout):
+    """采样直方图 + 类间方差最大化的 Otsu。"""
+    x, y, w, h = roi
+    hist = [0] * 256
+    n = 0
+    for yy in range(y, y + h, OTSU_STEP):
+        if yy >= img.height():
+            break
+        for xx in range(x, x + w, OTSU_STEP):
+            if xx >= img.width():
+                break
+            if layout == 0:
+                r = int(img[0, yy, xx])
+                g = int(img[1, yy, xx])
+                b = int(img[2, yy, xx])
+                gray = (r + (g << 1) + b) >> 2
+            else:
+                gray = int(img[yy, xx])
+            hist[gray] += 1
+            n += 1
+
+    if n == 0:
+        return GRAY_THRESH
+
+    sum_all = 0
+    for i in range(256):
+        sum_all += i * hist[i]
+
+    sum_b = 0
+    w_b = 0
+    best_var = -1
+    thr = GRAY_THRESH
+    for i in range(256):
+        w_b += hist[i]
+        if w_b == 0:
+            continue
+        w_f = n - w_b
+        if w_f == 0:
+            break
+        sum_b += i * hist[i]
+        m_b = sum_b / w_b
+        m_f = (sum_all - sum_b) / w_f
+        d = m_b - m_f
+        var = w_b * w_f * d * d
+        if var > best_var:
+            best_var = var
+            thr = i
+    return thr
+
+
+def update_threshold(img, layout):
+    """主循环每帧调用：间隔重算 Otsu + EMA 平滑，更新 BLACK_GRAY_THRESHOLD。"""
+    global _otsu_cnt, _otsu_thr, BLACK_GRAY_THRESHOLD
+    _otsu_cnt += 1
+    if _otsu_thr is not None and _otsu_cnt % OTSU_INTERVAL != 0:
+        return
+    try:
+        thr = compute_otsu_threshold(img, OTSU_SAMPLE_ROI, layout)
+        _otsu_thr = thr if _otsu_thr is None else int(0.7 * _otsu_thr + 0.3 * thr)
+        BLACK_GRAY_THRESHOLD = _otsu_thr
+    except Exception:
+        if _otsu_thr is None:
+            BLACK_GRAY_THRESHOLD = GRAY_THRESH
+
+
+def get_line_state(img, cam_w, cam_h, layout):
+    """★ 单线赛道适配版（模拟验证逻辑）：
+    底部中央单 ROI 直接找线中心，error = line_x - 标定中心。
+    横杠检测原样保留。不再使用双线 ROI/LINE_SPACE 虚拟中线。"""
+    sx = cam_w / BASE_WIDTH
+    sy = cam_h / BASE_HEIGHT
+
+    line_roi = limit_roi(scale_roi(LINE_ROI_BASE, sx, sy), cam_w, cam_h)
+    horizontal_roi = limit_roi(scale_roi(HORIZONTAL_ROI_BASE, sx, sy), cam_w, cam_h)
+
+    line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
+    horizontal_line_y = get_horizontal_line_from_gray(img, horizontal_roi, layout)
+
+    place = 1 if line_x is None else 0
+    error = None if line_x is None else int((line_x - CALIB_CENTER_BASE * sx) / sx)
+
+    return {
+        "line_x": line_x,
+        "error": error,
+        "place": place,
+        "horizontal_line_y": horizontal_line_y,
+        "line_roi": line_roi,
+        "horizontal_roi": horizontal_roi,
+        "sx": sx,
+        "sy": sy,
+        # ---- 兼容旧键（主循环/标注引用）----
+        "left_x": None,
+        "right_x": None,
+        "Ld": 999 if place else 0,
+        "Rd": 999 if place else 0,
+        "virtual_mid": line_x,
+        "left_roi": line_roi,
+        "right_roi": line_roi
+    }
+
+
+# =====================================================
+# 绘图函数
+# =====================================================
+def draw_line_info(
+    osd_img,
+    line_state,
+    cam_w,
+    cam_h,
+    display_w,
+    display_h,
+    fps,
+    cross_event,
+    fit_mode_active,
+    fit_error,
+    place
+):
+    dx = display_w / cam_w
+    dy = display_h / cam_h
+
+    def mx(v):
+        return int(v * dx)
+
+    def my(v):
+        return int(v * dy)
+
+    def mroi(roi):
+        x, y, w, h = roi
+        return (
+            mx(x),
+            my(y),
+            mx(w),
+            my(h)
+        )
+
+    left_roi = line_state["line_roi"]
+    right_roi = line_state["line_roi"]      # 单线版：left/right 同一 ROI（兼容旧引用）
+    horizontal_roi = line_state["horizontal_roi"]
+
+    left_x = line_state["left_x"]
+    right_x = line_state["right_x"]
+    virtual_mid = line_state["virtual_mid"]
+    horizontal_line_y = line_state["horizontal_line_y"]
+
+    error = line_state["error"]
+    raw_error = line_state.get("raw_error", None)
+
+    Ld = line_state["Ld"]
+    Rd = line_state["Rd"]
+
+    screen_center = cam_w // 2
+    calib_center = int(CALIB_CENTER_BASE * line_state["sx"])
+
+    osd_img.draw_rectangle(mroi(left_roi), (255, 0, 0), 2)
+    osd_img.draw_rectangle(mroi(horizontal_roi), (255, 255, 0), 1)
+
+    osd_img.draw_line(mx(screen_center), 0, mx(screen_center), display_h, (0, 255, 0), 1)
+    osd_img.draw_line(mx(calib_center), 0, mx(calib_center), display_h, (0, 255, 255), 2)
+
+    if left_x is not None:
+        osd_img.draw_line(
+            mx(left_x),
+            my(left_roi[1]),
+            mx(left_x),
+            my(left_roi[1] + left_roi[3]),
+            (255, 255, 0),
+            2
+        )
+
+    if right_x is not None:
+        osd_img.draw_line(
+            mx(right_x),
+            my(right_roi[1]),
+            mx(right_x),
+            my(right_roi[1] + right_roi[3]),
+            (255, 255, 0),
+            2
+        )
+
+    if virtual_mid is not None:
+        osd_img.draw_line(
+            mx(virtual_mid),
+            my(left_roi[1]),
+            mx(virtual_mid),
+            display_h,
+            (0, 0, 255),
+            2
+        )
+
+    if horizontal_line_y is not None:
+        osd_img.draw_line(
+            0,
+            my(horizontal_line_y),
+            display_w,
+            my(horizontal_line_y),
+            (255, 0, 255),
+            2
+        )
+
+    osd_img.draw_string_advanced(
+        0,
+        20,
+        28,
+        "E: {}".format(error if error is not None else "--"),
+        (255, 255, 255)
+    )
+
+    osd_img.draw_string_advanced(
+        0,
+        58,
+        22,
+        "RawE: {}".format(raw_error if raw_error is not None else "--"),
+        (200, 200, 200)
+    )
+
+    osd_img.draw_string_advanced(
+        0,
+        88,
+        22,
+        "THR: {}  X: {}".format(BLACK_GRAY_THRESHOLD,
+                                line_state["line_x"] if line_state["line_x"] is not None else "--"),
+        (0, 255, 255)
+    )
+
+    osd_img.draw_string_advanced(
+        0,
+        118,
+        22,
+        "FPS: {:.1f}".format(fps),
+        (255, 255, 255)
+    )
+
+    h_text = "H-Line: YES" if horizontal_line_y is not None else "H-Line: NO"
+
+    osd_img.draw_string_advanced(
+        0,
+        148,
+        22,
+        h_text,
+        (255, 0, 255)
+    )
+
+    if cross_event:
+        cross_text = "CROSS: EVENT!"
+        cross_color = (255, 0, 255)
+    else:
+        cross_text = "CROSS: --"
+        cross_color = (128, 128, 128)
+
+    osd_img.draw_string_advanced(
+        0,
+        178,
+        22,
+        cross_text,
+        cross_color
+    )
+
+    if fit_mode_active:
+        fit_text = "FIT MODE: ACTIVE (E: {})".format(fit_error)
+        fit_color = (255, 165, 0)
+    else:
+        fit_text = "FIT MODE: INACTIVE"
+        fit_color = (128, 128, 128)
+
+    osd_img.draw_string_advanced(
+        0,
+        238,
+        22,
+        fit_text,
+        fit_color
+    )
+
+    if place == 1:
+        place_text = "LINE: LOST"
+        place_color = (255, 0, 0)
+    else:
+        place_text = "LINE: OK"
+        place_color = (0, 255, 0)
+
+    osd_img.draw_string_advanced(
+        0,
+        268,
+        22,
+        place_text,
+        place_color
+    )
+
+
+# =====================================================
+# 主循环（他的 try/while/finally 原样，仅 4 处运行环境适配，见注释）
+# =====================================================
+def run_refcar(pl, uart, proto):
+    try:
+        # ★ pl/uart 均为 launcher 的实例（GUI 启动环境），禁止 create/deinit/destroy
+
+        display_size = pl.get_display_size()
+        display_w = display_size[0]
+        display_h = display_size[1]
+
+        clock = time.clock()
+
+        frame_count = 0
+        last_valid_error = 0
+        lost_count = 0
+
+        cam_w = rgb888p_size[0]
+        cam_h = rgb888p_size[1]
+        layout = 0
+
+        last_uart_send_time = time.ticks_ms()
+
+        # ★主控触发式：默认待命，收到 $RUN 才开跑
+        global RUN_TEXT_BUF
+        running = False
+        cross_count = 0          # 累计报给主控的十字数
+
+        # 十字事件状态机（★按时间 0.2 秒确认）
+        cross_start_ms = 0       # 横线开始出现的时刻（0=未在检测）
+        cross_rearm = 0          # 横线消失计数
+        cross_armed = True       # 同一十字只报一次
+        cross_event_until = 0    # flags.bit0 保持截止时刻
+
+        # 输出暂停（0x20 CTRL）
+        paused = False
+
+        error_history = []
+        fit_mode_active = False
+        fit_mode_frames = 0
+        current_fit_error = 0
+
+        while True:
+            # ★ 触摸屏幕左上角返回 launcher（GUI 必备，触发 KeyboardInterrupt 清理）
+            point = tp.read(1)
+            if len(point):
+                tpt = point[0]
+                if tpt.event == TOUCH.EVENT_DOWN and tpt.x < 100 and tpt.y < 100:
+                    print("触摸返回 launcher")
+                    raise KeyboardInterrupt
+
+            # ---- ★主控触发式：待命时不采图/不跑，只等 $RUN ----
+            if not running:
+                try:
+                    rx_idle = uart.read()
+                except Exception:
+                    rx_idle = None
+                if rx_idle:
+                    RUN_TEXT_BUF += rx_idle.decode("utf-8", "ignore")
+                    while "\n" in RUN_TEXT_BUF:
+                        ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
+                        ln = ln.strip()
+                        if ln == "$RUN":
+                            running = True
+                            cross_armed = True
+                            cross_start_ms = 0
+                            cross_rearm = 0
+                            print(">>> $RUN 开始寻线 (已报十字 %d)" % cross_count)
+                        elif ln == "$STOP":
+                            running = False
+                time.sleep_ms(5)
+                continue
+
+            # ---- 接收电控指令（0x20 CTRL / 0x3F PING→回 PONG / 文本 $RUN/$STOP）----
+            try:
+                rx = uart.read()
+            except Exception:
+                rx = None
+            if rx:
+                # 文本指令（奔跑中也能收到 $STOP 立即停机）
+                RUN_TEXT_BUF += rx.decode("utf-8", "ignore")
+                while "\n" in RUN_TEXT_BUF:
+                    ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
+                    ln = ln.strip()
+                    if ln == "$STOP":
+                        running = False
+                        print(">>> $STOP 停机待命")
+                    elif ln == "$RUN":
+                        print(">>> $RUN (已在运行，忽略)")
+                for cmd, payload in proto.feed(rx):
+                    if cmd == 0x20 and len(payload) >= 1:
+                        if payload[0] == 1:
+                            paused = True
+                            print("CTRL: 暂停输出")
+                        elif payload[0] == 2:
+                            paused = False
+                            print("CTRL: 恢复输出")
+                        elif payload[0] == 3:
+                            last_valid_error = 0
+                            error_history = []
+                            lost_count = 0
+                            print("CTRL: 重载标定")
+                    elif cmd == 0x3F:
+                        ts = struct.unpack("<H", payload[:2])[0] if len(payload) >= 2 else 0
+                        try:
+                            uart.write(proto.pong(ts, 1))
+                        except Exception:
+                            pass
+
+            clock.tick()
+            frame_count += 1
+
+            img = pl.get_frame()
+
+            if frame_count == 1:
+                cam_w, cam_h, layout = get_img_info(img)
+                print("Image size:", cam_w, cam_h, "layout:", layout)
+
+            try:
+                pl.osd_img.clear()
+            except Exception:
+                pass
+
+            # -----------------------------
+            # 1. 灰度巡线（单线适配：Otsu 自适应阈值 + 底部中央单 ROI）
+            # -----------------------------
+            update_threshold(img, layout)
+            line_state = get_line_state(img, cam_w, cam_h, layout)
+            has_horizontal_line = line_state["horizontal_line_y"] is not None
+
+            place = line_state["place"]
+
+            raw_error = line_state["error"]
+            line_state["raw_error"] = raw_error
+
+            line_error = process_error(raw_error, last_valid_error)
+
+            # -----------------------------
+            # 2. 历史轨迹拟合逻辑（他的算法原样，去掉 turn_state 依赖）
+            # -----------------------------
+            if line_error is not None:
+                last_valid_error = line_error
+                lost_count = 0
+                send_error = line_error
+                line_state["error"] = line_error
+
+                error_history.append(line_error)
+                if len(error_history) > HISTORY_BUFFER_SIZE:
+                    error_history.pop(0)
+
+                fit_mode_active = False
+                fit_mode_frames = 0
+
+            else:
+                lost_count += 1
+
+                if (
+                    place == 1 and
+                    len(error_history) >= HISTORY_BUFFER_SIZE // 2 and
+                    not fit_mode_active
+                ):
+                    fit_mode_active = True
+                    fit_mode_frames = 0
+                    current_fit_error = fit_virtual_error(error_history)
+                    print("进入历史轨迹拟合模式，拟合误差：", current_fit_error)
+
+                if fit_mode_active:
+                    fit_mode_frames += 1
+
+                    if fit_mode_frames > FIT_MODE_MAX_FRAMES:
+                        fit_mode_active = False
+                        send_error = 0
+                        line_state["error"] = 0
+                        print("拟合模式超时，退出")
+                    else:
+                        send_error = current_fit_error
+                        line_state["error"] = current_fit_error
+
+                else:
+                    if USE_LAST_ERROR_WHEN_LOST and lost_count <= MAX_LOST_KEEP_FRAMES:
+                        send_error = last_valid_error
+                        line_state["error"] = last_valid_error
+                    else:
+                        send_error = 0
+                        line_state["error"] = 0
+
+            # -----------------------------
+            # 3. 十字事件状态机（每个十字只报一次，事件保持 300ms）
+            # -----------------------------
+            now_ms = time.ticks_ms()
+            if IGNORE_CROSS:
+                # ★第一步：彻底忽略十字——不清零 cross_rearm、不 self-stop，
+                #   不报 $CROSS，flags.bit0 也不置位。管它有没有横杠都照常跑。
+                cross_start_ms = 0
+                cross_event_until = 0
+            elif has_horizontal_line:
+                cross_rearm = 0
+                if cross_armed:
+                    if cross_start_ms == 0:
+                        cross_start_ms = now_ms
+                    # ★连续保持 0.2 秒才认定十字（用户要求，防瞬时噪点）
+                    if time.ticks_diff(now_ms, cross_start_ms) >= CROSS_HOLD_MS:
+                        cross_armed = False
+                        cross_count += 1
+                        cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
+                        print(">>> 十字事件 #%d 确认(保持≥%dms)，回报主控后继续循线"
+                              % (cross_count, CROSS_HOLD_MS))
+                        # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
+                        try:
+                            uart.write(proto.cross_text(cross_count))
+                            uart.write(proto.steer(0, 0x01))  # 十字当下直行，flags.bit0=1
+                        except Exception:
+                            pass
+                        # ★不 self-stop：当前阶段"忽略十字照常直行"，继续采图循线。
+                        #   （原 v1.1 是 running=False 停机，导致画面冻结在十字后第一帧）
+            else:
+                cross_start_ms = 0
+                if not cross_armed:
+                    cross_rearm += 1
+                    if cross_rearm >= CROSS_REARM_FRAMES:
+                        cross_armed = True
+                        print("十字事件重新武装")
+
+            cross_event = 1 if time.ticks_diff(cross_event_until, time.ticks_ms()) > 0 else 0
+
+            # -----------------------------
+            # 4. 转向指令值（K230 端算好，电控直接执行）
+            #    平滑误差 ±80 × STEER_P=12 → ±960，限幅 ±1000
+            #    正=右转（线在车右侧），负=左转，0=直行
+            # -----------------------------
+            latest_steer = int(send_error * STEER_P)
+            latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
+
+            # SD 卡实时日志：把这一帧的感知/决策参数落盘，跑完拔卡分析
+            debug_log(now_ms, clock.fps(), line_state["line_x"],
+                      raw_error, send_error, latest_steer, place,
+                      latest_flags, BLACK_GRAY_THRESHOLD,
+                      fit_mode_active, lost_count, cross_event,
+                      current_fit_error)
+
+            # -----------------------------
+            # 5. 绘制显示
+            # -----------------------------
+            if DRAW_LINE_INFO:
+                draw_line_info(
+                    pl.osd_img,
+                    line_state,
+                    cam_w,
+                    cam_h,
+                    display_w,
+                    display_h,
+                    clock.fps(),
+                    cross_event,
+                    fit_mode_active,
+                    current_fit_error,
+                    place
+                )
+
+            pl.show_image()
+
+            # -----------------------------
+            # 6. 定时发送串口（20ms 周期，AA55 0x22 STEER）
+            # -----------------------------
+            current_time = time.ticks_ms()
+            if time.ticks_diff(current_time, last_uart_send_time) >= UART_SEND_INTERVAL_MS:
+                if not paused:
+                    send_frame = proto.steer(latest_steer, latest_flags)
+                    try:
+                        uart.write(send_frame)
+                    except Exception:
+                        pass
+
+                    if PRINT_DEBUG:
+                        print(
+                            "steer:",
+                            latest_steer,
+                            "flags:",
+                            latest_flags,
+                            "raw_error:",
+                            raw_error,
+                            "send_error:",
+                            send_error,
+                            "fit_mode:",
+                            fit_mode_active,
+                            "frame:",
+                            send_frame.hex()
+                        )
+
+                last_uart_send_time = current_time
+
+                if frame_count % 20 == 0:
+                    gc.collect()
+
+    except KeyboardInterrupt:
+        print("\n程序停止")
+
+    except Exception as e:
+        print("程序报错：", e)
+
+    finally:
+        # ★ uart/pl 都是 launcher 的，退出 App 不能 deinit/destroy（否则 launcher 死）
+        print("资源已释放")
+
+# =====================================================
+# GUI 外壳（我们 v7.1 同款：launcher 注册 + 触摸返回 + 崩溃弹窗）
+# =====================================================
+class App(BaseApp):
+    def __init__(self, app_manager):
+        try:
+            with open("/sdcard/apps/line_follow/icon.png", 'rb') as f:
+                bg_image_cache = f.read()
+                img_bg = lv.img_dsc_t({
+                    'data_size': len(bg_image_cache),
+                    'data': bg_image_cache
+                })
+        except Exception:
+            img_bg = None
+        self.app_manager = app_manager
+        self.config = app_manager.config
+        self.text_config = app_manager.text_config
+        super().__init__(app_manager, name="寻线循迹", icon=img_bg)
+        self.uart = getattr(app_manager, "uart", None)
+        self.pl = app_manager.pl
+
+    def initialize(self):
+        # ★ 无描述页：点图标直接开跑（2026-11-25 用户要求去掉介绍/启动页）
+        self._on_start(None)
+
+    def _on_start(self, evt):
+        try:
+            # ★ 真机 launcher 环境没有 Display 全局（2026-11-25 实机崩溃定位：
+            #   原 Debug 箭头覆盖层 Display.show_image 在此 NameError，
+            #   把 run_refcar 整个拦掉）。OSD 统一走 pl.osd_img，勿用 Display。
+            proto = Proto()
+            run_refcar(self.pl, self.uart, proto)
+        except Exception as e:
+            log = "line_follow CRASH: %r\n" % e
+            print("!!!", log)
+            try:
+                sys.print_exception(e, sys.stdout)
+            except Exception:
+                pass
+            try:
+                with open("/sdcard/error_log.txt", "w") as f:
+                    f.write(log)
+            except Exception:
+                pass
+            try:
+                self.model_dialog.show(
+                    title="寻线程序错误",
+                    content=str(e),
+                    icon_symbol=lv.SYMBOL.WARNING,
+                    btn_texts=["确定"],
+                    width=480, height=300)
+            except Exception:
+                pass
+        finally:
+            try:
+                img2 = image.Image(640, 480, image.ARGB8888)
+                img2.clear()
+                Display.show_image(img2, 0, 0, Display.LAYER_OSD3)
+            except Exception:
+                pass
+            gc.collect()
+            time.sleep(0.1)
+            gc.collect()
+
+    def deinitialize(self):
+        gc.collect()

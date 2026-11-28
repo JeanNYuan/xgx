@@ -1,0 +1,26 @@
+# WorkBuddy 内部缓存/备份/图表数据（不是项目源码）
+.workbuddy/
+
+# Keil / ARMClang 编译产物
+*.o
+*.d
+*.axf
+*.hex
+*.dep
+*.map
+*.htm
+*.lnp
+*.sct
+*.dbgconf
+*.build_log.htm
+MDK-ARM/**/*.o
+MDK-ARM/**/*.d
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 系统/编辑器
+Thumbs.db
+.DS_Store
+*.swp
