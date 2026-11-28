@@ -208,7 +208,7 @@ static void ParseByte(uint8_t byte, uint32_t now)
                 {
                     return;
                 }
-                if (frame[prefix_size] >= '1' && frame[prefix_size] <= '6')
+                if (frame[prefix_size] >= '0' && frame[prefix_size] <= '9')
                 {
                     if (frame_size == prefix_size + 1U ||
                         (frame_size == prefix_size + 2U && frame[prefix_size + 1U] == '\r'))
@@ -222,11 +222,11 @@ static void ParseByte(uint8_t byte, uint32_t now)
                     }
                     if (frame[line_size - 1U] == '\n')
                     {
-                        if (run_sent && line_follow.cross_count == 0U &&
-                            (armed || line_follow.state == LINE_FOLLOW_CROSS))
+                        /* 每个十字都触发流程：去掉 cross_count==0 的历史限制。
+                           流程期间(cross_phase!=0)由 OnCross 自己去重。 */
+                        if (run_sent && armed)
                         {
-                            line_follow.cross_count = frame[prefix_size] - '0';
-                            OnCross();
+                            OnCross();   /* 自己累加 cross_count，不依赖 K230 的序号 */
                         }
                         Consume(line_size);
                         continue;

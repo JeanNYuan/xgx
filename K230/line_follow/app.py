@@ -994,7 +994,7 @@ def run_refcar(pl, uart, proto):
                               % (cross_count, CROSS_HOLD_MS))
                         # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
                         try:
-                            uart.write(proto.cross_text(cross_count))
+                            uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
                             uart.write(proto.steer(0, 0x01))  # 十字当下直行，flags.bit0=1
                         except Exception:
                             pass
