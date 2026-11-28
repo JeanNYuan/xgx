@@ -102,6 +102,7 @@ static void Hold(LineFollowState state)
 static void OnCross(void)
 {
     ++line_follow.cross_count;
+    (void)SendText("$XACK\n");   /* 诊断：回确认给 K230 写日志，验证十字链路 */
     if (cross_phase == 0U && armed)
     {
         cross_phase = 1U;

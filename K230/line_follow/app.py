@@ -89,7 +89,7 @@ FIT_MODE_MAX_FRAMES = 50
 # 平滑误差范围约 ±80（raw ±320px × ERROR_GAIN 0.25 + 限速滤波）
 # STEER_P=12 → 全屏偏差 ≈ ±960，满量程打满。整定就调这一个数。
 STEER_MAX = 1000
-STEER_P = 20   # 转弯系数，用户指定从 24 回调到 20
+STEER_P = 28   # 转弯系数，用户指定 20→28
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
 IGNORE_CROSS         = False  # ★十字检测开启：检测到发 $CROSS，主控执行停车-等待-直行流程
@@ -874,6 +874,14 @@ def run_refcar(pl, uart, proto):
                         print(">>> $STOP 停机待命")
                     elif ln == "$RUN":
                         print(">>> $RUN (已在运行，忽略)")
+                    elif ln == "$XACK":
+                        # 主控确认收到 $CROSS：写单独诊断文件，验证十字链路
+                        print(">>> $XACK 主控已确认十字")
+                        try:
+                            with open("/sdcard/xack_log.txt", "a") as f:
+                                f.write("XACK t=%d\n" % time.ticks_ms())
+                        except Exception:
+                            pass
                 for cmd, payload in proto.feed(rx):
                     if cmd == 0x20 and len(payload) >= 1:
                         if payload[0] == 1:
