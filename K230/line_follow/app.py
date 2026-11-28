@@ -32,7 +32,12 @@ from media.sensor import *      # 外壳 OSD 提交用（只 show_image，不 in
 from media.display import *
 from media.media import *
 
-tp = TOUCH(0)   # 触摸（返回 launcher 用）
+# ★触摸容错：无屏幕/无触摸板 TOUCH(0) 会抛 RuntimeError 导致模块导入失败。
+#   HEADLESS 模式本来就不读触摸，打不开就设 None。
+try:
+    tp = TOUCH(0)
+except Exception:
+    tp = None
 
 PRINT_DEBUG = False
 
