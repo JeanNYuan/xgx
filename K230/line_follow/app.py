@@ -88,7 +88,9 @@ LOST_CONFIRM_FRAMES = 3    # ★连续3帧丢线才判定，防单帧误判
 # ★架构重构：K230 只发"感知量"（线的像素误差），控制环(PD)移到 F407 本地。
 #   这里不再有任何控制系数，只做轻度滤波去噪，不做误差→转向的映射。
 ERROR_PX_MAX = 320       # 画面半宽，误差归一化基准（error_px/320 → ±1）
-ERROR_SMOOTH_NUM = 40    # 轻度低通：40%，只去像素抖动，不做控制
+# ★去掉感知端低通：日志证实双层滤波(K230+F407)造成4~5帧延迟，停车弯转过头。
+#   现在发原始 raw_error，抗抖交给 F407 的 omega 滤波 + D 项限幅。
+ERROR_SMOOTH_NUM = 100   # 100% = 不滤波，直发原始感知量
 ERROR_SMOOTH_DEN = 100
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
@@ -111,6 +113,10 @@ BASE_HEIGHT = 480
 BLACK_GRAY_THRESHOLD = 50       # 初值，主循环每帧由 Otsu 自适应更新
 
 SCAN_X_STEP = 5
+# ★细线干扰过滤：line_x 相邻帧跳变超过 MAX_LINE_JUMP_PX 视为误检（细线/噪点），
+#   忽略该帧、沿用上一帧值。停车弯实测线在5帧内从右扫到左，正常连续变化不会这么大。
+MAX_LINE_JUMP_PX = 120
+_last_line_x = None
 SCAN_H_STEP = 8
 
 MIN_LINE_POINTS = 5
@@ -575,6 +581,17 @@ def get_line_state(img, cam_w, cam_h, layout):
     horizontal_roi = limit_roi(scale_roi(HORIZONTAL_ROI_BASE, sx, sy), cam_w, cam_h)
 
     line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
+
+    # ★连续性检查：跳变过大视为细线误检，沿用上一帧位置
+    global _last_line_x
+    if line_x is not None and _last_line_x is not None:
+        if abs(line_x - _last_line_x) > MAX_LINE_JUMP_PX:
+            line_x = _last_line_x   # 忽略误检帧
+    if line_x is not None:
+        _last_line_x = line_x
+    else:
+        _last_line_x = None        # 真丢线才清空
+
     horizontal_line_y = get_horizontal_line_from_gray(img, horizontal_roi, layout)
 
     place = 1 if line_x is None else 0
