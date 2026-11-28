@@ -317,6 +317,12 @@ void Chassis_Stop(void)
     target.vx = 0.0f;
     target.vy = 0.0f;
     target.omega = 0.0f;
+    /* 立即清轮速指令：光清 target 要等下一次 SolveWheelRpm 才生效，
+       十字急停时这 20ms 的延迟表现就是"没完全停下"。 */
+    for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
+    {
+        wheel_rpm[i] = 0;
+    }
 }
 
 void Chassis_LatchDisable(void)

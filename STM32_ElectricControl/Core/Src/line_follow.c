@@ -316,6 +316,7 @@ void LineFollow_Update(void)
         const uint32_t elapsed = now - cross_phase_ms;
         if (cross_phase == 1U)   /* 停车等待 */
         {
+            Chassis_Stop();      /* 每帧兜底清轮速，确保彻底停住 */
             if (elapsed >= CROSS_WAIT_MS)
             {
                 cross_phase = 2U;
