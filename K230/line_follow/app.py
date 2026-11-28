@@ -96,7 +96,7 @@ STEER_D = 8         # 微分项：err减小时反向收舵，提前回正不转�
 STEER_D_MAX = 300   # D 项单独限幅，防噪声放大
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
-IGNORE_CROSS         = False  # ★十字检测开启：检测到发 $CROSS，主控执行停车-等待-直行流程
+IGNORE_CROSS         = True   # ★完全忽略十字：不检测、不报 $CROSS、不做任何操作，照常循线
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
@@ -879,14 +879,6 @@ def run_refcar(pl, uart, proto):
                         print(">>> $STOP 停机待命")
                     elif ln == "$RUN":
                         print(">>> $RUN (已在运行，忽略)")
-                    elif ln == "$XACK":
-                        # 主控确认收到 $CROSS：写单独诊断文件，验证十字链路
-                        print(">>> $XACK 主控已确认十字")
-                        try:
-                            with open("/sdcard/xack_log.txt", "a") as f:
-                                f.write("XACK t=%d\n" % time.ticks_ms())
-                        except Exception:
-                            pass
                 for cmd, payload in proto.feed(rx):
                     if cmd == 0x20 and len(payload) >= 1:
                         if payload[0] == 1:

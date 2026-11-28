@@ -17,12 +17,6 @@
    alpha 越大跟随越快（1.0 = 不滤波）。0.35 约 2~3 帧时间常数。 */
 #define OMEGA_FILTER_ALPHA  0.35f
 
-/* ---- 十字处理流程：停车 → 等 1s → 直行 500mm → 恢复循线 ---- */
-#define CROSS_WAIT_MS     1000U     /* 检测到十字后停车等待 */
-#define CROSS_DRIVE_MM    500.0f    /* 直行距离，用轮速反馈积分计量 */
-#define CROSS_DRIVE_SPEED 180.0f    /* 直行速度 mm/s（比循线略慢，稳） */
-#define CROSS_TIMEOUT_MS  8000U     /* 流程兜底超时，防卡死 */
-
 /* ---- 动态减速：大偏差降速，给控制器更多反应时间（开源共识） ----
    偏差小全速 240，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
 #define TURN_MIN_SPEED    140.0f    /* 满舵时的最低速度 mm/s */
@@ -47,9 +41,6 @@ static uint32_t last_run_ms;
 static uint32_t last_steer_ms;
 static float omega_filtered;   /* 一阶低通后的转向角速度 rad/s */
 
-/* 十字流程状态：0=不在十字流程，1=停车等待，2=直行中 */
-static uint8_t cross_phase;
-static uint32_t cross_phase_ms;
 
 static void ArmReceive(void)
 {
@@ -102,21 +93,11 @@ static void Hold(LineFollowState state)
     line_follow.state = state;
 }
 
-/* 十字事件：启动"停车→等1s→直行500mm→恢复循线"流程。
-   只在没在流程中时触发，避免重复十字事件打断当前流程。 */
+/* 十字事件：完全忽略，只计数，不做任何操作。
+   K230 已设 IGNORE_CROSS=True 不发 $CROSS；这里即使收到残留帧也只计数。 */
 static void OnCross(void)
 {
     ++line_follow.cross_count;
-    (void)SendText("$XACK\n");   /* 诊断：回确认给 K230 写日志，验证十字链路 */
-    if (cross_phase == 0U && armed)
-    {
-        cross_phase = 1U;
-        cross_phase_ms = HAL_GetTick();
-        Chassis_Stop();
-        (void)Zdt42_StopAllFast();
-        omega_filtered = 0.0f;
-        line_follow.state = LINE_FOLLOW_CROSS;
-    }
 }
 
 static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)
@@ -228,11 +209,9 @@ static void ParseByte(uint8_t byte, uint32_t now)
                     }
                     if (frame[line_size - 1U] == '\n')
                     {
-                        /* 每个十字都触发流程：去掉 cross_count==0 的历史限制。
-                           流程期间(cross_phase!=0)由 OnCross 自己去重。 */
                         if (run_sent && armed)
                         {
-                            OnCross();   /* 自己累加 cross_count，不依赖 K230 的序号 */
+                            OnCross();   /* 只计数，不做任何操作 */
                         }
                         Consume(line_size);
                         continue;
@@ -271,7 +250,6 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
-    cross_phase = 0U;        /* 清掉十字流程状态 */
     omega_filtered = 0.0f;   /* 重启时清掉滤波状态，避免残留旧转向 */
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
@@ -312,38 +290,6 @@ void LineFollow_Update(void)
     if (!armed)
     {
         return;
-    }
-
-    /* ---- 十字流程：停车 → 等 1s → 直行 500mm → 恢复循线 ----
-       流程期间不处理 STEER、不下发循线速度，独占底盘控制权。 */
-    if (cross_phase != 0U)
-    {
-        const uint32_t elapsed = now - cross_phase_ms;
-        if (cross_phase == 1U)   /* 停车等待 */
-        {
-            Chassis_Stop();      /* 每帧兜底清轮速，确保彻底停住 */
-            if (elapsed >= CROSS_WAIT_MS)
-            {
-                cross_phase = 2U;
-                cross_phase_ms = now;
-                Chassis_ResetOdo();
-                omega_filtered = 0.0f;
-            }
-        }
-        else if (cross_phase == 2U)   /* 直行到 500mm */
-        {
-            ChassisVelocity straight = {CROSS_DRIVE_SPEED, 0.0f, 0.0f};
-            Chassis_SetVelocity(&straight);
-            if (Chassis_GetOdoMm() >= CROSS_DRIVE_MM || elapsed >= CROSS_TIMEOUT_MS)
-            {
-                cross_phase = 0U;          /* 恢复循线 */
-                omega_filtered = 0.0f;
-                stream_seen = false;       /* 下一帧 STEER 重新计时，防误判断流 */
-                fresh_sample = false;
-                line_follow.state = LINE_FOLLOW_WAIT_STREAM;
-            }
-        }
-        return;   /* 流程期间不碰 $RUN / STEER / 循线速度 */
     }
 
     /* K230 上电比 F407 慢：上电瞬间发出去的 $RUN 会丢在串口线上。
