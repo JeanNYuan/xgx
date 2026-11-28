@@ -911,7 +911,9 @@ def run_refcar(pl, uart, proto):
                             cross_rearm = 0
                             print(">>> $RUN 开始寻线 (已报十字 %d)" % cross_count)
                         elif ln == "$STOP":
-                            running = False
+                            # ★忽略 $STOP：纯巡线模式不允许任何指令让车停，
+                            #   串口误码可能把帧解成 $STOP 导致 K230 停发→F407 2s 后停车
+                            print(">>> $STOP 收到但忽略（纯巡线模式）")
                 time.sleep_ms(5)
                 continue
 
@@ -927,8 +929,7 @@ def run_refcar(pl, uart, proto):
                     ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
                     ln = ln.strip()
                     if ln == "$STOP":
-                        running = False
-                        print(">>> $STOP 停机待命")
+                        print(">>> $STOP 收到但忽略（纯巡线模式）")
                     elif ln == "$RUN":
                         print(">>> $RUN (已在运行，忽略)")
                 for cmd, payload in proto.feed(rx):
