@@ -152,7 +152,8 @@ ERROR_MAX_STEP = 8   # 240mm/s：误差单帧变化上限 8，防转向慢半拍
 # =====================================================
 # 显示与绘图开关
 # =====================================================
-DRAW_LINE_INFO = True
+DRAW_LINE_INFO = False   # ★无 GUI 版：不画任何 OSD/调试叠加层
+HEADLESS = True          # ★无 GUI 版：不读触摸、不响应点击
 
 rgb888p_size = [640, 480]   # launcher 的 PipeLine AI 通道就是 640x480
 
@@ -833,13 +834,14 @@ def run_refcar(pl, uart, proto):
         last_send_error = 0   # D 项用：上一帧的 send_error
 
         while True:
-            # ★ 触摸屏幕左上角返回 launcher（GUI 必备，触发 KeyboardInterrupt 清理）
-            point = tp.read(1)
-            if len(point):
-                tpt = point[0]
-                if tpt.event == TOUCH.EVENT_DOWN and tpt.x < 100 and tpt.y < 100:
-                    print("触摸返回 launcher")
-                    raise KeyboardInterrupt
+            # ★ 触摸返回 launcher：无 GUI 版完全不读触摸、不接受点击
+            if not HEADLESS:
+                point = tp.read(1)
+                if len(point):
+                    tpt = point[0]
+                    if tpt.event == TOUCH.EVENT_DOWN and tpt.x < 100 and tpt.y < 100:
+                        print("触摸返回 launcher")
+                        raise KeyboardInterrupt
 
             # ---- ★主控触发式：待命时不采图/不跑，只等 $RUN ----
             if not running:
