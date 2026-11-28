@@ -13,6 +13,10 @@
 #define RUN_RETRY_MS 500U
 #define LINE_SPEED_MM_S 240.0f   /* 前进速度 240 mm/s（约 76 RPM/轮）。360 实测不行后回退 */
 
+/* omega 一阶低通：抑制 steer 帧间跳变导致的轮速猛冲。
+   alpha 越大跟随越快（1.0 = 不滤波）。0.35 约 2~3 帧时间常数。 */
+#define OMEGA_FILTER_ALPHA  0.35f
+
 volatile LineFollowStatus line_follow;
 
 static UART_HandleTypeDef *vision_uart;
@@ -30,6 +34,7 @@ static bool stream_seen;
 static bool fresh_sample;
 static uint32_t last_run_ms;
 static uint32_t last_steer_ms;
+static float omega_filtered;   /* 一阶低通后的转向角速度 rad/s */
 
 static void ArmReceive(void)
 {
@@ -242,6 +247,7 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
+    omega_filtered = 0.0f;   /* 重启时清掉滤波状态，避免残留旧转向 */
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
 
@@ -320,9 +326,11 @@ void LineFollow_Update(void)
     {
         /* 丢线也照常把 steer 送给 chassis，不停车：
            K230 侧前几帧保持最后误差按原角度走，之后 steer 归零自动直行。 */
-        /* Full scale represents 1 rad/s, with opposite yaw sign on the chassis.
-           转向值由 K230 算好，电控直接执行，不再乘任何系数。 */
-        ChassisVelocity velocity = {LINE_SPEED_MM_S, 0.0f, -(float)line_follow.steer / 1000.0f};
+        /* K230 算好的 steer → omega（满量程 1 rad/s，车体系取反号），
+           再经一阶低通平滑，避免帧间跳变让轮速猛冲。 */
+        const float omega_target = -(float)line_follow.steer / 1000.0f;
+        omega_filtered += OMEGA_FILTER_ALPHA * (omega_target - omega_filtered);
+        ChassisVelocity velocity = {LINE_SPEED_MM_S, 0.0f, omega_filtered};
         Chassis_SetVelocity(&velocity);
         line_follow.state = ((line_follow.flags & LINE_LOST_FLAG) != 0U)
                             ? LINE_FOLLOW_LOST_LINE : LINE_FOLLOW_TRACKING;

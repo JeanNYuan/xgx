@@ -38,6 +38,10 @@ static const int8_t motor_sign[ZDT42_MOTOR_COUNT] = {+1, +1, -1, -1};
 /* Below this the wheel is commanded to a hard stop instead of a crawl. */
 #define CHASSIS_RPM_DEADBAND  1.0f
 
+/* 单轮最大线速度 mm/s。任一轮子超过它就对全部四轮等比缩放，
+   保持运动方向/轮速差不变，避免单轮先饱和导致底盘跑偏。0 = 不限幅。 */
+#define CHASSIS_MAX_WHEEL_MM_S  600
+
 /* ---- Turn boost (麦轮底层优化) ----------------------------------------
    麦轮逆运动学里内侧轮速 = vx - k*omega。满舵时 k*omega 会吃掉 vx，
    内侧轮被压到 0 甚至反转（表现就是"转弯时一边轮子完全停下"）。
@@ -157,22 +161,49 @@ static void SolveWheelRpm(const ChassisVelocity *v)
        k*|omega| is the spin term that subtracts from the inner wheels. */
     float vx = v->vx;
 #if CHASSIS_MIN_INNER_MM_S > 0
+    /* 只在真的在转向时才补偿：静止/直行（omega=0）绝不能凭空加速。
+       之前这里无条件抬 vx，导致上电 target 全 0 时四轮被顶到 40mm/s 自己转。 */
     const float spin = k * (v->omega < 0.0f ? -v->omega : v->omega);
-    const float need = spin + (vy < 0.0f ? -vy : vy) + (float)CHASSIS_MIN_INNER_MM_S;
-    if (vx < need)
+    if (spin > 0.0f && v->vx != 0.0f)
     {
-        vx = need;   /* inner wheel kept at >= CHASSIS_MIN_INNER_MM_S */
+        const float need = spin + (vy < 0.0f ? -vy : vy) + (float)CHASSIS_MIN_INNER_MM_S;
+        if (vx < need)
+        {
+            vx = need;   /* inner wheel kept at >= CHASSIS_MIN_INNER_MM_S */
+        }
     }
 #endif
 
     /* mm/s at each wheel, before the mm/s to RPM conversion. */
-    const float linear[WHEEL_COUNT] =
+    float linear[WHEEL_COUNT] =
     {
         vx - vy - k * v->omega,   /* FL */
         vx + vy - k * v->omega,   /* RL */
         vx + vy + k * v->omega,   /* FR */
         vx - vy + k * v->omega    /* RR */
     };
+
+#if CHASSIS_MAX_WHEEL_MM_S > 0
+    /* 等比缩放：找最大轮速，超限时所有轮子一起乘同一系数。
+       这样"直行/转向比例"不变，车不会因单个轮子饱和而跑偏。 */
+    float peak = 0.0f;
+    for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
+    {
+        const float a = linear[i] < 0.0f ? -linear[i] : linear[i];
+        if (a > peak)
+        {
+            peak = a;
+        }
+    }
+    if (peak > (float)CHASSIS_MAX_WHEEL_MM_S)
+    {
+        const float scale = (float)CHASSIS_MAX_WHEEL_MM_S / peak;
+        for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
+        {
+            linear[i] *= scale;
+        }
+    }
+#endif
 
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
