@@ -38,6 +38,14 @@ static const int8_t motor_sign[ZDT42_MOTOR_COUNT] = {+1, +1, -1, -1};
 /* Below this the wheel is commanded to a hard stop instead of a crawl. */
 #define CHASSIS_RPM_DEADBAND  1.0f
 
+/* ---- Turn boost (麦轮底层优化) ----------------------------------------
+   麦轮逆运动学里内侧轮速 = vx - k*omega。满舵时 k*omega 会吃掉 vx，
+   内侧轮被压到 0 甚至反转（表现就是"转弯时一边轮子完全停下"）。
+   这里给一个内侧轮速下限：当转弯会让内侧轮低于该值时，整组轮速一起上抬，
+   既保住内侧轮不停转，又保留原来的轮速差（转弯率不变），外侧轮允许比
+   LINE_SPEED 更高。单位 mm/s，0 表示关闭。 */
+#define CHASSIS_MIN_INNER_MM_S  40   /* 整数 mm/s；设为 0 关闭转弯补偿 */
+
 /* A status block older than this counts as unknown, not as ready. The driver
    refreshes each motor every ~300 ms, so 1200 ms is four missed rounds -- loose
    on purpose: a lost reply must pause the wheels for a moment, never abort a
@@ -145,13 +153,25 @@ static void SolveWheelRpm(const ChassisVelocity *v)
 
     const float vy = v->vy * CHASSIS_LATERAL_SIGN;
 
+    /* Turn boost: raise the whole vx so the inner wheels never stall.
+       k*|omega| is the spin term that subtracts from the inner wheels. */
+    float vx = v->vx;
+#if CHASSIS_MIN_INNER_MM_S > 0
+    const float spin = k * (v->omega < 0.0f ? -v->omega : v->omega);
+    const float need = spin + (vy < 0.0f ? -vy : vy) + (float)CHASSIS_MIN_INNER_MM_S;
+    if (vx < need)
+    {
+        vx = need;   /* inner wheel kept at >= CHASSIS_MIN_INNER_MM_S */
+    }
+#endif
+
     /* mm/s at each wheel, before the mm/s to RPM conversion. */
     const float linear[WHEEL_COUNT] =
     {
-        v->vx - vy - k * v->omega,   /* FL */
-        v->vx + vy - k * v->omega,   /* RL */
-        v->vx + vy + k * v->omega,   /* FR */
-        v->vx - vy + k * v->omega    /* RR */
+        vx - vy - k * v->omega,   /* FL */
+        vx + vy - k * v->omega,   /* RL */
+        vx + vy + k * v->omega,   /* FR */
+        vx - vy + k * v->omega    /* RR */
     };
 
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)

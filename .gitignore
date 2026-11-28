@@ -13,6 +13,7 @@
 *.sct
 *.dbgconf
 *.build_log.htm
+build_*.log
 MDK-ARM/**/*.o
 MDK-ARM/**/*.d
 

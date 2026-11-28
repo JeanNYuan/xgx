@@ -11,7 +11,7 @@
 #define STREAM_TIMEOUT_MS 400U   /* 放宽到 400ms：单帧抖动不再误判断流，车保持上一帧速度继续走 */
 #define STALL_STOP_MS    2000U   /* 连续 2s 无有效帧才真停车，避免失控 */
 #define RUN_RETRY_MS 500U
-#define LINE_SPEED_MM_S 180.0f   /* 前进速度 180 mm/s（约 57 RPM/轮）。360 实测后回退 */
+#define LINE_SPEED_MM_S 240.0f   /* 前进速度 240 mm/s（约 76 RPM/轮）。360 实测不行后回退 */
 
 volatile LineFollowStatus line_follow;
 
