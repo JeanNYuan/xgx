@@ -36,8 +36,8 @@ tp = TOUCH(0)   # 触摸（返回 launcher 用）
 
 PRINT_DEBUG = False
 
-USE_LAST_ERROR_WHEN_LOST = True
-MAX_LOST_KEEP_FRAMES = 5
+USE_LAST_ERROR_WHEN_LOST = False   # ★丢线不用旧误差猛打：看不到线就直行
+MAX_LOST_KEEP_FRAMES = 0
 
 UART_SEND_INTERVAL_MS = 20
 
@@ -82,14 +82,18 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
 
 
 HISTORY_BUFFER_SIZE = 10
-FIT_MODE_MAX_FRAMES = 50
+FIT_MODE_MAX_FRAMES = 3    # ★拟合模式基本关掉：丢线最多保持3帧，之后直行
+LOST_CONFIRM_FRAMES = 3    # ★连续3帧丢线才判定，防单帧误判
 
 # ---- 转向指令值映射（K230 端算好 PID 输出，电控直接执行）----
 # steer = 平滑误差 × STEER_P，限幅 ±STEER_MAX
 # 平滑误差范围约 ±80（raw ±320px × ERROR_GAIN 0.25 + 限速滤波）
 # STEER_P=12 → 全屏偏差 ≈ ±960，满量程打满。整定就调这一个数。
 STEER_MAX = 1000
-STEER_P = 28   # 转弯系数，用户指定 20→28
+# ★PD 控制：P 项调小 + D 项抑制超调（开源共识：Kd 治"转过头"）
+STEER_P = 12        # 比例项：28→12，err超36就满舵太猛
+STEER_D = 8         # 微分项：err减小时反向收舵，提前回正不转过头
+STEER_D_MAX = 300   # D 项单独限幅，防噪声放大
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
 IGNORE_CROSS         = False  # ★十字检测开启：检测到发 $CROSS，主控执行停车-等待-直行流程
@@ -826,6 +830,7 @@ def run_refcar(pl, uart, proto):
         fit_mode_active = False
         fit_mode_frames = 0
         current_fit_error = 0
+        last_send_error = 0   # D 项用：上一帧的 send_error
 
         while True:
             # ★ 触摸屏幕左上角返回 launcher（GUI 必备，触发 KeyboardInterrupt 清理）
@@ -892,6 +897,7 @@ def run_refcar(pl, uart, proto):
                             print("CTRL: 恢复输出")
                         elif payload[0] == 3:
                             last_valid_error = 0
+                            last_send_error = 0
                             error_history = []
                             lost_count = 0
                             print("CTRL: 重载标定")
@@ -949,10 +955,13 @@ def run_refcar(pl, uart, proto):
             else:
                 lost_count += 1
 
+                # ★丢线不拟合、不按旧误差猛打：连续 LOST_CONFIRM_FRAMES 帧
+                #   才短暂保持一次方向，之后一律直行等线回来。
                 if (
                     place == 1 and
-                    len(error_history) >= HISTORY_BUFFER_SIZE // 2 and
-                    not fit_mode_active
+                    lost_count == LOST_CONFIRM_FRAMES and
+                    not fit_mode_active and
+                    USE_LAST_ERROR_WHEN_LOST
                 ):
                     fit_mode_active = True
                     fit_mode_frames = 0
@@ -1020,11 +1029,23 @@ def run_refcar(pl, uart, proto):
             cross_event = 1 if time.ticks_diff(cross_event_until, time.ticks_ms()) > 0 else 0
 
             # -----------------------------
-            # 4. 转向指令值（K230 端算好，电控直接执行）
-            #    平滑误差 ±80 × STEER_P=12 → ±960，限幅 ±1000
+            # 4. 转向指令值 = PD 控制（K230 算好，电控直接执行）
+            #    P: send_error × STEER_P  —— 让线回中
+            #    D: (send_error - 上次) × STEER_D —— 线正在回中时反向收舵，防转过头
             #    正=右转（线在车右侧），负=左转，0=直行
             # -----------------------------
-            latest_steer = int(send_error * STEER_P)
+            derivative = send_error - last_send_error
+            d_term = derivative * STEER_D
+            if d_term > STEER_D_MAX:
+                d_term = STEER_D_MAX
+            elif d_term < -STEER_D_MAX:
+                d_term = -STEER_D_MAX
+            latest_steer = int(send_error * STEER_P + d_term)
+            if latest_steer > STEER_MAX:
+                latest_steer = STEER_MAX
+            elif latest_steer < -STEER_MAX:
+                latest_steer = -STEER_MAX
+            last_send_error = send_error
             latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
 
             # SD 卡实时日志：把这一帧的感知/决策参数落盘，跑完拔卡分析

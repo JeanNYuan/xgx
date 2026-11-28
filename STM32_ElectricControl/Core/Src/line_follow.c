@@ -23,6 +23,11 @@
 #define CROSS_DRIVE_SPEED 180.0f    /* 直行速度 mm/s（比循线略慢，稳） */
 #define CROSS_TIMEOUT_MS  8000U     /* 流程兜底超时，防卡死 */
 
+/* ---- 动态减速：大偏差降速，给控制器更多反应时间（开源共识） ----
+   偏差小全速 240，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
+#define TURN_MIN_SPEED    140.0f    /* 满舵时的最低速度 mm/s */
+#define TURN_SPEED_START  300       /* steer 超过此值开始减速 */
+
 volatile LineFollowStatus line_follow;
 
 static UART_HandleTypeDef *vision_uart;
@@ -383,7 +388,21 @@ void LineFollow_Update(void)
            再经一阶低通平滑，避免帧间跳变让轮速猛冲。 */
         const float omega_target = -(float)line_follow.steer / 1000.0f;
         omega_filtered += OMEGA_FILTER_ALPHA * (omega_target - omega_filtered);
-        ChassisVelocity velocity = {LINE_SPEED_MM_S, 0.0f, omega_filtered};
+
+        /* 动态减速：|steer| 越大速度越低，线性插值到 TURN_MIN_SPEED */
+        float speed = LINE_SPEED_MM_S;
+        const int16_t abs_steer = line_follow.steer < 0 ? (int16_t)-line_follow.steer : line_follow.steer;
+        if (abs_steer > TURN_SPEED_START)
+        {
+            const float t = (float)(abs_steer - TURN_SPEED_START) /
+                            (float)(1000 - TURN_SPEED_START);
+            speed = LINE_SPEED_MM_S - t * (LINE_SPEED_MM_S - TURN_MIN_SPEED);
+            if (speed < TURN_MIN_SPEED)
+            {
+                speed = TURN_MIN_SPEED;
+            }
+        }
+        ChassisVelocity velocity = {speed, 0.0f, omega_filtered};
         Chassis_SetVelocity(&velocity);
         line_follow.state = ((line_follow.flags & LINE_LOST_FLAG) != 0U)
                             ? LINE_FOLLOW_LOST_LINE : LINE_FOLLOW_TRACKING;
