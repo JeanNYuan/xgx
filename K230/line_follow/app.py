@@ -121,7 +121,12 @@ SCAN_X_STEP = 5
 # ★细线干扰过滤：line_x 相邻帧跳变超过 MAX_LINE_JUMP_PX 视为误检（细线/噪点），
 #   忽略该帧、沿用上一帧值。停车弯实测线在5帧内从右扫到左，正常连续变化不会这么大。
 MAX_LINE_JUMP_PX = 120
-_last_line_x = None
+LINE_REACQUIRE_FRAMES = 3   # 跳变后重新捕获：连续N帧位置稳定才采信（防单帧细线）
+LINE_COAST_MAX_FRAMES = 6   # 丢线后最多沿用旧位置N帧，之后认输输出None（真丢线直行）
+_last_line_x = None         # 最后一次有效线位置（★丢线也保留，供恢复时比对）
+_reacquire_count = 0        # 重新捕获连续帧计数
+_reacquire_candidate = None # 重新捕获的候选位置
+_coast_frames = 0           # 连续丢线帧计数
 SCAN_H_STEP = 8
 
 MIN_LINE_POINTS = 5
@@ -587,15 +592,41 @@ def get_line_state(img, cam_w, cam_h, layout):
 
     line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
 
-    # ★连续性检查：跳变过大视为细线误检，沿用上一帧位置
-    global _last_line_x
-    if line_x is not None and _last_line_x is not None:
-        if abs(line_x - _last_line_x) > MAX_LINE_JUMP_PX:
-            line_x = _last_line_x   # 忽略误检帧
-    if line_x is not None:
-        _last_line_x = line_x
+    # ★细线误检过滤（停车弯两条细线干扰修复）
+    # 原理：细线是单帧/偶发跳变，主线是连续稳定的。单帧跳变忽略，
+    #       连续 N 帧都在相近位置才认定为真的线（无论新旧位置）。
+    global _last_line_x, _reacquire_count, _reacquire_candidate
+    if line_x is None:
+        # 丢线：清捕获计数，保留 _last_line_x 短暂沿用（防细线导致的间歇丢线抖动）
+        _reacquire_count = 0
+        _reacquire_candidate = None
+        _coast_frames += 1
+        if _last_line_x is not None and _coast_frames <= LINE_COAST_MAX_FRAMES:
+            line_x = _last_line_x   # 短时丢线：沿用最后位置，保持转向连续性
+        else:
+            line_x = None           # 长时丢线：认输，真丢线（F407 直行）
+            _last_line_x = None
     else:
-        _last_line_x = None        # 真丢线才清空
+        _coast_frames = 0
+        if _last_line_x is not None and abs(line_x - _last_line_x) <= MAX_LINE_JUMP_PX:
+            # 位置连续 → 直接采信
+            _last_line_x = line_x
+            _reacquire_count = 0
+            _reacquire_candidate = None
+        else:
+            # 位置突变（细线 or 车偏后重新看到线）→ 需连续 N 帧稳定才采信
+            if (_reacquire_candidate is not None and
+                    abs(line_x - _reacquire_candidate) <= MAX_LINE_JUMP_PX // 2):
+                _reacquire_count += 1
+            else:
+                _reacquire_count = 1
+            _reacquire_candidate = line_x
+            if _reacquire_count >= LINE_REACQUIRE_FRAMES:
+                _last_line_x = line_x   # 连续稳定，确认是新位置
+                _reacquire_count = 0
+                _reacquire_candidate = None
+            else:
+                line_x = _last_line_x   # 未确认，沿用旧位置
 
     horizontal_line_y = get_horizontal_line_from_gray(img, horizontal_roi, layout)
 
