@@ -13,6 +13,15 @@
 #define RUN_RETRY_MS 500U
 #define LINE_SPEED_MM_S 240.0f   /* 前进速度 240 mm/s（约 76 RPM/轮）。360 实测不行后回退 */
 
+/* ---- ★本地 PD 控制环（架构重构：从 K230 搬过来） ----
+   K230 只发线的像素误差 error_px(-320~320)，F407 在本地闭环。
+   归一化 err = error_px/320 (±1)，控制量是物理角速度 omega(rad/s)。
+   P: err * OMEGA_MAX  —— 满偏时接近最大角速度
+   D: (err - last_err) * OMEGA_D —— 抑制转过头 */
+#define ERROR_PX_NORM     320.0f   /* 误差归一化基准（画面半宽） */
+#define OMEGA_MAX         1.8f     /* 满偏时的角速度 rad/s */
+#define OMEGA_D           0.9f     /* 微分增益：err 变化时反向收舵 */
+
 /* omega 一阶低通：抑制 steer 帧间跳变导致的轮速猛冲。
    alpha 越大跟随越快（1.0 = 不滤波）。0.35 约 2~3 帧时间常数。 */
 #define OMEGA_FILTER_ALPHA  0.35f
@@ -40,6 +49,7 @@ static bool fresh_sample;
 static uint32_t last_run_ms;
 static uint32_t last_steer_ms;
 static float omega_filtered;   /* 一阶低通后的转向角速度 rad/s */
+static float err_norm_last;    /* 上一帧归一化误差，D 项用 */
 
 
 static void ArmReceive(void)
@@ -116,9 +126,10 @@ static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)
 
 static void OnSteer(uint32_t now)
 {
+    /* ★0x22 现在是感知量：线的像素误差 error_px(-320~320)，不是 steer。 */
     uint16_t word = (uint16_t)((uint16_t)frame[5] | ((uint16_t)frame[6] << 8));
-    int32_t steer = (word >= 0x8000U) ? (int32_t)word - 65536 : (int32_t)word;
-    if (steer < -STEER_LIMIT || steer > STEER_LIMIT)
+    int32_t error_px = (word >= 0x8000U) ? (int32_t)word - 65536 : (int32_t)word;
+    if (error_px < -(int32_t)ERROR_PX_NORM || error_px > (int32_t)ERROR_PX_NORM)
     {
         ++line_follow.bad_frames;
         return;
@@ -129,7 +140,7 @@ static void OnSteer(uint32_t now)
         return;
     }
 
-    line_follow.steer = (int16_t)steer;
+    line_follow.error_px = (int16_t)error_px;
     line_follow.seq = frame[4];
     line_follow.flags = frame[7];
     if (!run_sent)
@@ -251,6 +262,7 @@ void LineFollow_Start(void)
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
     omega_filtered = 0.0f;   /* 重启时清掉滤波状态，避免残留旧转向 */
+    err_norm_last = 0.0f;    /* D 项状态清零 */
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
 
@@ -328,12 +340,22 @@ void LineFollow_Update(void)
     }
     else
     {
-        /* 丢线也照常把 steer 送给 chassis，不停车：
-           K230 侧前几帧保持最后误差按原角度走，之后 steer 归零自动直行。 */
-        /* K230 算好的 steer → omega（满量程 1 rad/s，车体系取反号），
-           再经一阶低通平滑，避免帧间跳变让轮速猛冲。 */
-        const float omega_target = -(float)line_follow.steer / 1000.0f;
+        /* ★本地 PD：error_px(感知量) → omega(物理量)，全在 F407 闭环。
+           err 归一化到 ±1，P 项 = err*OMEGA_MAX，D 项 = Δerr*OMEGA_D。
+           丢线时 error_px=0 → err=0 → omega 归零直行。 */
+        const float err_norm = (float)line_follow.error_px / ERROR_PX_NORM;
+        const float d_term = (err_norm - err_norm_last) * OMEGA_D;
+        err_norm_last = err_norm;
+        float omega_target = err_norm * OMEGA_MAX + d_term;
+        /* omega 限幅 ±OMEGA_MAX，防 D 项瞬态冲过头 */
+        if (omega_target > OMEGA_MAX) omega_target = OMEGA_MAX;
+        if (omega_target < -OMEGA_MAX) omega_target = -OMEGA_MAX;
+        /* 车体系 yaw 符号取反：线在右(error>0)需要右转(omega<0) */
+        omega_target = -omega_target;
         omega_filtered += OMEGA_FILTER_ALPHA * (omega_target - omega_filtered);
+
+        /* 诊断：把本地算出的 omega 反算成 steer(±1000) 存进状态，方便日志 */
+        line_follow.steer = (int16_t)(omega_filtered / OMEGA_MAX * 1000.0f);
 
         /* 动态减速：|steer| 越大速度越低，线性插值到 TURN_MIN_SPEED */
         float speed = LINE_SPEED_MM_S;

@@ -85,15 +85,11 @@ HISTORY_BUFFER_SIZE = 10
 FIT_MODE_MAX_FRAMES = 3    # ★拟合模式基本关掉：丢线最多保持3帧，之后直行
 LOST_CONFIRM_FRAMES = 3    # ★连续3帧丢线才判定，防单帧误判
 
-# ---- 转向指令值映射（K230 端算好 PID 输出，电控直接执行）----
-# steer = 平滑误差 × STEER_P，限幅 ±STEER_MAX
-# 平滑误差范围约 ±80（raw ±320px × ERROR_GAIN 0.25 + 限速滤波）
-# STEER_P=12 → 全屏偏差 ≈ ±960，满量程打满。整定就调这一个数。
-STEER_MAX = 1000
-# ★PD 控制：P 项调小 + D 项抑制超调（开源共识：Kd 治"转过头"）
-STEER_P = 20        # 比例项：12→20，日志显示转向不足冲出（平均|steer|363，丢线率50%）
-STEER_D = 8         # 微分项：err减小时反向收舵，提前回正不转过头
-STEER_D_MAX = 300   # D 项单独限幅，防噪声放大
+# ★架构重构：K230 只发"感知量"（线的像素误差），控制环(PD)移到 F407 本地。
+#   这里不再有任何控制系数，只做轻度滤波去噪，不做误差→转向的映射。
+ERROR_PX_MAX = 320       # 画面半宽，误差归一化基准（error_px/320 → ±1）
+ERROR_SMOOTH_NUM = 40    # 轻度低通：40%，只去像素抖动，不做控制
+ERROR_SMOOTH_DEN = 100
 
 # ---- 十字事件参数（★当前阶段：完全忽略十字）----
 IGNORE_CROSS         = True   # ★完全忽略十字：不检测、不报 $CROSS、不做任何操作，照常循线
@@ -189,10 +185,11 @@ class Proto(object):
         body = bytes([len(payload), cmd, self.seq]) + payload
         return b"\xAA\x55" + body + bytes([crc8(body)])
 
-    def steer(self, value, flags):
-        """0x22 STEER: steer i16(-1000~1000 负=左转 正=右转) + flags u8
+    def error(self, error_px, flags):
+        """0x22 ERROR: 线的像素误差 i16(-320~320, 负=线在左 正=线在右) + flags u8
+        ★架构重构：K230 只发感知量，PD 控制移到 F407 本地。
         flags: bit0=十字事件 bit1=丢线"""
-        v = min(STEER_MAX, max(-STEER_MAX, int(value)))
+        v = min(ERROR_PX_MAX, max(-ERROR_PX_MAX, int(error_px)))
         return self._frame(0x22, struct.pack("<hB", v, flags & 0xFF))
 
     def pong(self, ts, state):
@@ -831,7 +828,7 @@ def run_refcar(pl, uart, proto):
         fit_mode_active = False
         fit_mode_frames = 0
         current_fit_error = 0
-        last_send_error = 0   # D 项用：上一帧的 send_error
+        smooth_error_px = 0   # 感知量轻度滤波状态（去噪，非控制）
 
         while True:
             # ★ 触摸返回 launcher：无 GUI 版完全不读触摸、不接受点击
@@ -891,7 +888,7 @@ def run_refcar(pl, uart, proto):
                             print("CTRL: 恢复输出")
                         elif payload[0] == 3:
                             last_valid_error = 0
-                            last_send_error = 0
+                            smooth_error_px = 0
                             error_history = []
                             lost_count = 0
                             print("CTRL: 重载标定")
@@ -1006,7 +1003,7 @@ def run_refcar(pl, uart, proto):
                         # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
                         try:
                             uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
-                            uart.write(proto.steer(0, 0x01))  # 十字当下直行，flags.bit0=1
+                            uart.write(proto.error(0, 0x01))  # 十字当下直行，flags.bit0=1
                         except Exception:
                             pass
                         # ★不自停：继续采图发 STEER。主控收到 $CROSS 后会独占底盘
@@ -1023,28 +1020,27 @@ def run_refcar(pl, uart, proto):
             cross_event = 1 if time.ticks_diff(cross_event_until, time.ticks_ms()) > 0 else 0
 
             # -----------------------------
-            # 4. 转向指令值 = PD 控制（K230 算好，电控直接执行）
-            #    P: send_error × STEER_P  —— 让线回中
-            #    D: (send_error - 上次) × STEER_D —— 线正在回中时反向收舵，防转过头
-            #    正=右转（线在车右侧），负=左转，0=直行
+            # 4. 感知量（K230 只报告"线在哪"，不做任何控制映射）
+            #    error_px = 线的像素误差(-320~320)，轻度低通仅去像素抖动。
+            #    PD 控制环已在 F407 本地执行，这里没有 STEER_P/D 等控制系数。
+            #    丢线 -> 0（直行等线回来）
             # -----------------------------
-            derivative = send_error - last_send_error
-            d_term = derivative * STEER_D
-            if d_term > STEER_D_MAX:
-                d_term = STEER_D_MAX
-            elif d_term < -STEER_D_MAX:
-                d_term = -STEER_D_MAX
-            latest_steer = int(send_error * STEER_P + d_term)
-            if latest_steer > STEER_MAX:
-                latest_steer = STEER_MAX
-            elif latest_steer < -STEER_MAX:
-                latest_steer = -STEER_MAX
-            last_send_error = send_error
+            if raw_error is not None:
+                target_px = raw_error
+                smooth_error_px += (target_px - smooth_error_px) * ERROR_SMOOTH_NUM // ERROR_SMOOTH_DEN
+            else:
+                smooth_error_px = 0
+            if smooth_error_px > ERROR_PX_MAX:
+                smooth_error_px = ERROR_PX_MAX
+            elif smooth_error_px < -ERROR_PX_MAX:
+                smooth_error_px = -ERROR_PX_MAX
+            latest_error_px = int(smooth_error_px)
             latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
 
             # SD 卡实时日志：把这一帧的感知/决策参数落盘，跑完拔卡分析
+            # 第6列沿用 steer 位置，现在记的是 error_px（感知量）
             debug_log(now_ms, clock.fps(), line_state["line_x"],
-                      raw_error, send_error, latest_steer, place,
+                      raw_error, send_error, latest_error_px, place,
                       latest_flags, BLACK_GRAY_THRESHOLD,
                       fit_mode_active, lost_count, cross_event,
                       current_fit_error)
@@ -1075,7 +1071,7 @@ def run_refcar(pl, uart, proto):
             current_time = time.ticks_ms()
             if time.ticks_diff(current_time, last_uart_send_time) >= UART_SEND_INTERVAL_MS:
                 if not paused:
-                    send_frame = proto.steer(latest_steer, latest_flags)
+                    send_frame = proto.error(latest_error_px, latest_flags)
                     try:
                         uart.write(send_frame)
                     except Exception:
@@ -1083,8 +1079,8 @@ def run_refcar(pl, uart, proto):
 
                     if PRINT_DEBUG:
                         print(
-                            "steer:",
-                            latest_steer,
+                            "error_px:",
+                            latest_error_px,
                             "flags:",
                             latest_flags,
                             "raw_error:",

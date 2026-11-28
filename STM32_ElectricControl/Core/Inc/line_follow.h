@@ -18,7 +18,8 @@ typedef enum
 typedef struct
 {
     LineFollowState state;
-    int16_t steer;
+    int16_t error_px;   /* 线的像素误差 -320~320，K230 感知量（非控制量） */
+    int16_t steer;      /* F407 本地 PD 算出的转向（诊断用），-1000~1000 */
     uint8_t seq;
     uint8_t flags;
     uint8_t cross_count;
