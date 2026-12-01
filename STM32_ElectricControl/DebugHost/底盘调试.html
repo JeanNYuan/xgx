@@ -78,7 +78,7 @@ pre{background:#0d1520;border:1px solid var(--line);border-radius:8px;padding:10
     <h2>龙门架点动（ZDT42 · 5 / 6 号轴）</h2>
     <div class="row">
       <label>转速 RPM <input id="gantryRpm" type="number" value="60" min="1" max="3000" step="10"></label>
-      <label>单次脉冲 <input id="gantryPulses" type="number" value="200" min="1" max="100000" step="50"></label>
+      <label>单次脉冲 <input id="gantryPulses" type="number" value="2000" min="1" max="100000" step="500"></label>
       <label>加速度 <input id="gantryAcc" type="number" value="100" min="0" max="255" step="10"></label>
     </div>
     <div class="pad gantry">
@@ -92,12 +92,14 @@ pre{background:#0d1520;border:1px solid var(--line);border-radius:8px;padding:10
       <button id="enable6">使能 6</button>
       <button id="enableBoth" class="primary">两台使能</button>
       <button id="disableBoth" class="danger">两台断使能</button>
+      <button id="reset5">5轴复位</button>
+      <button id="reset6">6轴复位</button>
     </div>
     <div class="row">
       <label style="flex-direction:row;align-items:center"><input type="checkbox" id="inv5"> 5轴反向</label>
       <label style="flex-direction:row;align-items:center"><input type="checkbox" id="inv6"> 6轴反向</label>
     </div>
-    <p class="note">先点「使能」再按住 +/- 点动；松开只停止下发新指令，当前这一小段会走完。键盘 R/F 控 5 轴、T/G 控 6 轴。底盘与龙门架点动互斥，避免串口命令槽冲突。方向反了勾选对应「反向」。</p>
+    <p class="note">先点「使能」再按住 +/- 点动；松开只停止下发新指令，当前这一小段会走完。键盘 R/F 控 5 轴、T/G 控 6 轴。底盘与龙门架点动互斥。方向反了勾选「反向」；若状态出现「堵转」，点对应「复位」（断使能→使能）或换方向再试；机械卡死时复位也没用。</p>
   </section>
 
   <section>
@@ -244,10 +246,13 @@ document.querySelectorAll("[data-gantry]").forEach(b=>{
   b.addEventListener("lostpointercapture",()=>{if(gantrySource==="pointer")stopGantry();});
 });
 function enableGantry(address,on){doGantry(on?1:2,address,0,0,0);}
+function resetGantry(address){log(address+"轴：断使能→使能复位");enableGantry(address,false);setTimeout(()=>enableGantry(address,true),300);}
 $("enable5").onclick=()=>enableGantry(5,true);
 $("enable6").onclick=()=>enableGantry(6,true);
-$("enableBoth").onclick=()=>{enableGantry(5,true);setTimeout(()=>enableGantry(6,true),100);};
-$("disableBoth").onclick=()=>{stopGantry();enableGantry(5,false);setTimeout(()=>enableGantry(6,false),100);};
+$("enableBoth").onclick=()=>{enableGantry(5,true);setTimeout(()=>enableGantry(6,true),150);};
+$("disableBoth").onclick=()=>{stopGantry();enableGantry(5,false);setTimeout(()=>enableGantry(6,false),150);};
+$("reset5").onclick=()=>resetGantry(5);
+$("reset6").onclick=()=>resetGantry(6);
 
 function keyName(e){return e.key.length===1?e.key.toLowerCase():e.key;}
 window.addEventListener("keydown",e=>{
@@ -320,6 +325,17 @@ $("disconnect").onclick=async()=>{
   port=null;reader=null;writer=null;buffer=new Uint8Array(0);
   setConn(false);$("connect").disabled=false;$("disconnect").disabled=true;log("串口已断开");
 };
+function flagText(f){
+  const t=[(f&1)?"使能":"未使能"];
+  if(f&0x0C)t.push("堵转");
+  const other=f&~0x0D;
+  if(other)t.push("0x"+other.toString(16));
+  return t.join("·");
+}
+function resultText(r){
+  const m={0:"空闲",1:"已发",2:"已应答","-1":"参数错","-2":"无状态","-3":"未就绪/堵转","-4":"发送失败","-5":"超时","-6":"拒绝"};
+  return Object.prototype.hasOwnProperty.call(m,r)?m[r]:String(r>>>0);
+}
 function onTelemetry(p){
   const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true),i=o=>v.getInt32(o,true),f=o=>v.getFloat32(o,true);
   const t=u(0);lastTelemetry=t;
@@ -332,8 +348,8 @@ function onTelemetry(p){
   $("canErrors").textContent=u(20)+" / "+u(24);
   const body=[];
   for(let n=0;n<6;n++){
-    const o=32+n*32,online=u(o),flags=u(o+20);
-    body.push("<tr><td>"+(n+1)+"</td><td class='"+(online?"ok":"bad")+"'>"+(online?"在线":"离线")+"</td><td>"+i(o+12)+"</td><td>"+f(o+8).toFixed(1)+"</td><td>"+f(o+16).toFixed(1)+"</td><td>"+flags+"</td><td>"+u(o+24)+"</td><td>"+u(o+28)+"</td><td>"+(t-u(o+4))+"</td></tr>");
+    const o=32+n*32,online=u(o),flags=u(o+20),res=i(o+24),bad=(flags&0x0D)!==1||res<0;
+    body.push("<tr><td>"+(n+1)+"</td><td class='"+(online?"ok":"bad")+"'>"+(online?"在线":"离线")+"</td><td>"+i(o+12)+"</td><td>"+f(o+8).toFixed(1)+"</td><td>"+f(o+16).toFixed(1)+"</td><td class='"+(bad?"bad":"ok")+"'>"+flagText(flags)+"</td><td class='"+(res<0?"bad":"")+"'>"+resultText(res)+"</td><td>"+u(o+28)+"</td><td>"+u(o+4)+"</td></tr>");
   }
   $("motors").innerHTML=body.join("");
 }
