@@ -25,3 +25,6 @@ __pycache__/
 Thumbs.db
 .DS_Store
 *.swp
+
+# 旧的 F407 工程备份（用户本地备份，不入库）
+STM32_ElectricControl.bak/
