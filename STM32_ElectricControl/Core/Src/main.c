@@ -31,6 +31,11 @@
 #include "line_follow.h"
 #include "usart.h"
 #endif
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+#include "robot_can.h"
+#include "debug_uart.h"
+#include "usart.h"
+#endif
 #include "key.h"
 #include "can_bench.h"
 
@@ -107,7 +112,11 @@ static void AppHandleKeys(void)
 #if defined(ZDT42_MOTOR_TARGET) && ZDT42_QUERY_TX_ONLY == 0
   if (Key_WasPressed(KEY_ID_KEY0))
   {
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+    RobotCan_LatchDisable();
+#else
     Chassis_LatchDisable();
+#endif
     /* 不再发 $STOP：K230 收到 $STOP 会 running=False、停止采图，
        表现就是画面冻结在最后一帧、steer 值不变。急停只锁电机。 */
   }
@@ -156,10 +165,17 @@ int main(void)
 #if defined(ZDT42_MOTOR_TARGET) && ZDT42_QUERY_TX_ONLY != ZDT42_QUERY_COMPARE
   Zdt42_Start(&hcan1);
   Chassis_Init();
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+  RobotCan_Init();
+  MX_USART1_UART_Init();
+  DebugUart_Init(&huart1);
+#endif
 #if defined(ZDT42_VISION_TARGET)
   MX_USART3_UART_Init();   /* K230 视觉板 PB10/PB11；USART1 保留给 debug */
   LineFollow_Init(&huart3);
   LineFollow_Start();
+#elif defined(ROBOT_CAN_TARGET)
+  /* Commands arrive from the dedicated debug UART or EmberProbe. */
 #elif CHASSIS_BOOT_MODE == 2
   Chassis_StartWheelTest();
 #elif CHASSIS_BOOT_MODE == 1
@@ -185,11 +201,18 @@ int main(void)
     CAN_Bench_PollQueryComparison();
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
-    LineFollow_Update();
+    if (robot_can.vision_enabled)
+    {
+      LineFollow_Update();
+    }
 #endif
     /* Chassis_Update() pumps Zdt42_Poll() and dispatches one motor command
        per slot, so do not call Zdt42_Poll() here as well. */
     Chassis_Update();
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+    RobotCan_Poll();
+    DebugUart_Poll();
+#endif
 #else
     CAN_Bench_Poll();
 #endif

@@ -3,30 +3,16 @@
 
 /* ---- Configuration ------------------------------------------------------ */
 
-/* Which motor address sits at each corner, in WHEEL_* order (FL, RL, FR, RR).
+/* Motor addresses in WHEEL_* order (FL, RL, FR, RR), confirmed by the user:
+   front left = 3, rear left = 4, front right = 2, rear right = 1.
+   All motion modes and the single-wheel test share this physical mapping. */
+static const uint8_t WHEEL_ADDRESS[WHEEL_COUNT] = {3U, 4U, 2U, 1U};
 
-   CONFIRMED on the bench 2026-11-26 with the single-wheel test
-   (Chassis_StartWheelTest): the wheels fired in the order 2, 1, 3, 4 and the
-   FIRST one to turn was the front left corner. So FL=2, RL=1, FR=3, RR=4 --
-   this table is now measured, not guessed.
-
-   Why the earlier {1,2,3,4} was so nasty: the lateral command is +v on one
-   side and -v on the other, so swapping front-for-rear on the SAME side makes
-   the two left wheels fight each other and the lateral term cancels to nearly
-   zero. Forward/backward still look perfect (all four go the same way) and the
-   spin still works, but any tiny asymmetry -- motor-to-motor skew, friction,
-   one wheel starting 20 ms late -- then dominates and the car pirouettes by a
-   random angle. That is exactly the "not repeatable, sometimes spins a big
-   angle" symptom.
-
-   If you ever rewire: a wrong map is diagnosed by WHICH axis dies. Lateral
-   dead => a front/rear swap on one side. Forward dead => a left/right swap.
-   Both dead => the map is rotated 90 degrees. */
-static const uint8_t WHEEL_ADDRESS[WHEEL_COUNT] = {2U, 1U, 3U, 4U};
-
-/* Direction sign per motor ADDRESS (not per corner), measured on the bench:
-   motor 3 and 4 ran backwards under the same +RPM command as 1 and 2. */
-static const int8_t motor_sign[ZDT42_MOTOR_COUNT] = {+1, +1, -1, -1};
+/* Direction sign per motor ADDRESS. Calibrated from the user's forward test:
+   the previous {+1,+1,-1,-1} drove the chassis backwards.
+   Body-forward therefore requires addresses 1/2 negative, 3/4 positive.
+   Odometry and the single-wheel test use the same forward convention. */
+static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
 
 /* Send one motor command per slot. Four slots per wheel cycle => every wheel
    is refreshed every 4 x 20 = 80 ms. */
@@ -56,13 +42,8 @@ static const int8_t motor_sign[ZDT42_MOTOR_COUNT] = {+1, +1, -1, -1};
    manoeuvre. */
 #define CHASSIS_STATUS_STALE_MS  1200U
 
-/* Roller chirality. The two knobs below are the ONLY things worth touching if
-   the car moves in a mirror-image direction; everything else is geometry.
-
-   Both stay at +1 now that WHEEL_ADDRESS[] matches the real wiring. If a future
-   strafe is clean, full speed and simply mirrored, flip CHASSIS_LATERAL_SIGN --
-   that is a roller-chirality (X vs O) property and has nothing to do with the
-   corner map. */
+/* Optional axis direction trims applied to the calibrated wheel mixer below.
+   Physical wheel addresses and per-address motor polarity are independent. */
 
 /* CHASSIS_LATERAL_SIGN : -1.0f mirrors left/right strafe. Forward/back and
                           spin are unaffected by it. */
@@ -150,9 +131,16 @@ static int32_t RpmToCommand(float rpm)
     return (int32_t)(rpm + 0.5f);
 }
 
-/* Inverse mecanum kinematics for an X-roller layout.
+/* Wheel mixing calibrated against the user's six physical motion tests.
    Positive vx = towards the nose, positive vy = towards the left,
-   positive omega = counter-clockwise seen from above. */
+   positive omega = counter-clockwise seen from above.
+
+   Previous commands produced: +vx -> backward, +vy -> clockwise,
+   +omega -> right strafe. Inverting motor polarity fixes forward/backward;
+   exchanging the lateral and yaw wheel patterns then fixes the other axes.
+   Lateral remains mm/s and yaw remains rad/s (with the geometry factor k).
+   Keep this correction here so UART, vision, self-test and direct API callers
+   all use the same body coordinates. The physical corner map stays unchanged. */
 static void SolveWheelRpm(const ChassisVelocity *v)
 {
     const float half_base  = CHASSIS_WHEEL_BASE_MM * 0.5f;
@@ -167,13 +155,15 @@ static void SolveWheelRpm(const ChassisVelocity *v)
 #if CHASSIS_MIN_INNER_MM_S > 0
     /* 只在真的在转向时才补偿：静止/直行（omega=0）绝不能凭空加速。
        之前这里无条件抬 vx，导致上电 target 全 0 时四轮被顶到 40mm/s 自己转。 */
-    const float spin = k * (v->omega < 0.0f ? -v->omega : v->omega);
+    const float turn = k * v->omega;
+    const float spin = turn < 0.0f ? -turn : turn;
     if (spin > 0.0f && v->vx != 0.0f)
     {
         const float need = spin + (vy < 0.0f ? -vy : vy) + (float)CHASSIS_MIN_INNER_MM_S;
-        if (vx < need)
+        const float speed = vx < 0.0f ? -vx : vx;
+        if (speed < need)
         {
-            vx = need;   /* inner wheel kept at >= CHASSIS_MIN_INNER_MM_S */
+            vx = vx < 0.0f ? -need : need; /* Preserve commanded travel direction. */
         }
     }
 #endif
@@ -181,10 +171,10 @@ static void SolveWheelRpm(const ChassisVelocity *v)
     /* mm/s at each wheel, before the mm/s to RPM conversion. */
     float linear[WHEEL_COUNT] =
     {
-        vx - vy - k * v->omega,   /* FL */
-        vx + vy - k * v->omega,   /* RL */
-        vx + vy + k * v->omega,   /* FR */
-        vx - vy + k * v->omega    /* RR */
+        vx - vy - k * v->omega,   /* FL: address 3 */
+        vx - vy + k * v->omega,   /* RL: address 4 */
+        vx + vy + k * v->omega,   /* FR: address 2 */
+        vx + vy - k * v->omega    /* RR: address 1 */
     };
 
 #if CHASSIS_MAX_WHEEL_MM_S > 0

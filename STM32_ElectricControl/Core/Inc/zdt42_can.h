@@ -4,7 +4,8 @@
 #include <stdbool.h>
 #include "stm32f4xx_hal.h"
 
-#define ZDT42_MOTOR_COUNT 4U
+#define ZDT42_MOTOR_COUNT 6U
+#define ZDT42_CHASSIS_COUNT 4U
 #define ZDT42_MOTOR_ENABLED 0x01U
 #define ZDT42_MOTOR_STALL_FLAGS 0x0CU
 
@@ -25,7 +26,8 @@ typedef enum
     ZDT42_DISABLE = 2,
     ZDT42_SPEED = 3,
     ZDT42_MOVE_RELATIVE = 4,
-    ZDT42_STOP = 5
+    ZDT42_STOP = 5,
+    ZDT42_MOVE_ABSOLUTE = 6
 } Zdt42Action;
 
 typedef enum
@@ -92,6 +94,7 @@ typedef struct
 extern volatile Zdt42Status zdt42_status[ZDT42_MOTOR_COUNT];
 extern volatile Zdt42Command zdt42_command;
 extern volatile Zdt42Bus zdt42_bus;
+extern volatile Zdt42Result zdt42_results[ZDT42_MOTOR_COUNT];
 
 HAL_StatusTypeDef Zdt42_ConfigureCan(CAN_HandleTypeDef *hcan);
 void Zdt42_Start(CAN_HandleTypeDef *hcan);
@@ -102,7 +105,7 @@ bool Zdt42_Request(Zdt42Action action, uint8_t address, int32_t speed_units,
                    int32_t relative_pulses, uint8_t acceleration);
 
 /* Immediate stop: writes FE 98 00 6B into the CAN transmit mailboxes for all
-   four motors with register writes only -- no HAL locks, no scheduler slot, no
+   four chassis motors with register writes only -- no HAL locks, no scheduler slot, no
    state machine -- so it is safe to call from an interrupt handler. Bounded
    mailbox wait, so a wedged bus cannot hang the caller. Returns true if every
    motor's frame was queued.

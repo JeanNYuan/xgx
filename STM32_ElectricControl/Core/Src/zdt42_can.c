@@ -34,6 +34,9 @@ volatile Zdt42Bus zdt42_bus;
 
 static CAN_HandleTypeDef *motor_can;
 static Zdt42Pending pending;
+static Zdt42Command queued[ZDT42_MOTOR_COUNT];
+static uint8_t command_cursor;
+volatile Zdt42Result zdt42_results[ZDT42_MOTOR_COUNT];
 static uint32_t last_poll_ms;
 static uint8_t poll_address = 1U;
 static bool disable_latched;
@@ -311,6 +314,7 @@ static void Receive(const CAN_RxHeaderTypeDef *header, const uint8_t *data, uint
             if (code != ZDT42_READ_STATE)
             {
                 zdt42_command.result = (data[1] == ZDT42_ACK) ? ZDT42_RESULT_ACK : ZDT42_RESULT_REJECTED;
+                zdt42_results[address - 1U] = zdt42_command.result;
             }
             else if (data[1] != ZDT42_ACK)
             {
@@ -356,10 +360,11 @@ static Zdt42Result Submit(Zdt42Action action, uint32_t now)
             break;
         case ZDT42_SPEED:
         case ZDT42_MOVE_RELATIVE:
+        case ZDT42_MOVE_ABSOLUTE:
         {
-            bool position = (action == ZDT42_MOVE_RELATIVE);
+            bool position = action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE;
             if (speed < -ZDT42_MAX_SPEED_UNITS || speed > ZDT42_MAX_SPEED_UNITS ||
-                acceleration > 255U || (position && (speed <= 0 || pulses == 0)))
+                acceleration > 255U || (position && (speed <= 0 || (action == ZDT42_MOVE_RELATIVE && pulses == 0))))
             {
                 return ZDT42_RESULT_BAD_ARGUMENT;
             }
@@ -385,7 +390,7 @@ static Zdt42Result Submit(Zdt42Action action, uint32_t now)
                 payload[5] = (uint8_t)(steps >> 16);
                 payload[6] = (uint8_t)(steps >> 8);
                 payload[7] = (uint8_t)steps;
-                payload[8] = 2U; /* Relative to the motor's current measured position. */
+                payload[8] = (action == ZDT42_MOVE_ABSOLUTE) ? 1U : 2U;
                 code = ZDT42_SET_POSITION;
                 size = 11U;
             }
@@ -402,18 +407,29 @@ bool Zdt42_Request(Zdt42Action action, uint8_t address, int32_t speed_units,
                    int32_t relative_pulses, uint8_t acceleration)
 {
     if (ZDT42_QUERY_TX_ONLY != 0 || disable_latched || zdt42_bus.start_step != 4U ||
-        action < ZDT42_ENABLE || action > ZDT42_STOP ||
-        address < 1U || address > ZDT42_MOTOR_COUNT || zdt42_command.request != ZDT42_IDLE ||
-        (pending.address != 0U && pending.code != ZDT42_READ_STATE && action != ZDT42_STOP))
+        action < ZDT42_ENABLE || action > ZDT42_MOVE_ABSOLUTE ||
+        address < 1U || address > ZDT42_MOTOR_COUNT ||
+        speed_units < -ZDT42_MAX_SPEED_UNITS || speed_units > ZDT42_MAX_SPEED_UNITS)
     {
         return false;
     }
-    zdt42_command.address = address;
-    zdt42_command.speed_units = speed_units;
-    zdt42_command.relative_pulses = relative_pulses;
-    zdt42_command.acceleration = acceleration;
-    zdt42_command.result = ZDT42_RESULT_IDLE;
-    zdt42_command.request = action;
+    if ((action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE) &&
+        (speed_units <= 0 || (action == ZDT42_MOVE_RELATIVE && relative_pulses == 0)))
+    {
+        return false;
+    }
+    Zdt42Command *slot = &queued[address - 1U];
+    if (slot->request != ZDT42_IDLE && action != ZDT42_STOP &&
+        action != ZDT42_DISABLE && !(action == ZDT42_SPEED && slot->request == ZDT42_SPEED))
+    {
+        return false;
+    }
+    slot->address = address;
+    slot->speed_units = speed_units;
+    slot->relative_pulses = relative_pulses;
+    slot->acceleration = acceleration;
+    slot->request = action;
+    zdt42_results[address - 1U] = ZDT42_RESULT_IDLE;
     return true;
 }
 
@@ -430,6 +446,7 @@ void Zdt42_LatchDisable(void)
     for (uint8_t i = 0U; i < ZDT42_MOTOR_COUNT; ++i)
     {
         status_counts_at_disable[i] = zdt42_status[i].received;
+        queued[i].request = ZDT42_IDLE;
     }
 
     zdt42_command.request = ZDT42_IDLE;
@@ -507,8 +524,9 @@ bool Zdt42_StopAllFast(void)
        a few hundred microseconds; nothing better is possible). */
     can->TSR = (CAN_TSR_ABRQ0 | CAN_TSR_ABRQ1 | CAN_TSR_ABRQ2);
 
-    for (uint8_t address = 1U; address <= ZDT42_MOTOR_COUNT; ++address)
+    for (uint8_t address = 1U; address <= ZDT42_CHASSIS_COUNT; ++address)
     {
+        queued[address - 1U].request = ZDT42_IDLE;
         uint32_t mailbox = 0xFFFFFFFFU;
 
         /* Bounded wait for a free mailbox. ~20k iterations is well under a
@@ -563,6 +581,17 @@ void Zdt42_Poll(void)
         return;
     }
     uint32_t now = HAL_GetTick();
+    if (zdt42_command.request != ZDT42_IDLE)
+    {
+        Zdt42Action requested = zdt42_command.request;
+        zdt42_command.request = ZDT42_IDLE;
+        if (!Zdt42_Request(requested, (uint8_t)zdt42_command.address,
+                           zdt42_command.speed_units, zdt42_command.relative_pulses,
+                           (uint8_t)zdt42_command.acceleration))
+        {
+            zdt42_command.result = ZDT42_RESULT_BAD_ARGUMENT;
+        }
+    }
     PollTxStatus(motor_can->Instance);
     if (ZDT42_QUERY_TX_ONLY != 0)
     {
@@ -588,6 +617,7 @@ void Zdt42_Poll(void)
         if (pending.code != ZDT42_READ_STATE)
         {
             zdt42_command.result = ZDT42_RESULT_TIMEOUT;
+            zdt42_results[pending.address - 1U] = ZDT42_RESULT_TIMEOUT;
         }
         pending.address = 0U;
     }
@@ -607,23 +637,29 @@ void Zdt42_Poll(void)
     }
     else
     {
-        Zdt42Action action = zdt42_command.request;
-        /* A speed command no longer preempts an in-flight status query.
-
-           It used to: pending.code == ZDT42_READ_STATE immediately released the
-           slot, Submit() overwrote pending with the speed frame, and the rest of
-           the 29-byte state reply then arrived with a code that no longer matched
-           pending.code -- so it was dropped on the floor and updated_ms never
-           advanced. One such loss costs 300 ms of freshness for that motor, and
-           three in a row made Chassis_IsReady() fall over mid-manoeuvre.
-
-           The query is only ~5 frames (~0.7 ms), and the dispatch slot is 20 ms
-           wide, so waiting for it costs nothing. STOP keeps its override. */
-        if (action != ZDT42_IDLE && (pending.address == 0U ||
-                                    (action == ZDT42_STOP && pending.code != ZDT42_STOP_NOW)))
+        if (pending.address == 0U && now - last_poll_ms >= ZDT42_POLL_MS)
         {
+            SendStatusQuery(poll_address, now);
+            poll_address = (poll_address >= ZDT42_MOTOR_COUNT) ? 1U : (uint8_t)(poll_address + 1U);
+            return;
+        }
+        /* Round robin gives every address a slot. Queries retain their pending
+           reassembly until complete. STOP/DISABLE can preempt an in-flight query. */
+        for (uint8_t i = 0U; i < ZDT42_MOTOR_COUNT; ++i)
+        {
+            uint8_t index = (uint8_t)((command_cursor + i) % ZDT42_MOTOR_COUNT);
+            Zdt42Action action = queued[index].request;
+            if (action == ZDT42_IDLE ||
+                (pending.address != 0U && action != ZDT42_STOP && action != ZDT42_DISABLE))
+            {
+                continue;
+            }
+            zdt42_command = queued[index];
+            queued[index].request = ZDT42_IDLE;
+            command_cursor = (uint8_t)((index + 1U) % ZDT42_MOTOR_COUNT);
             zdt42_command.request = ZDT42_IDLE;
             zdt42_command.result = Submit(action, now);
+            zdt42_results[index] = zdt42_command.result;
             return;
         }
     }

@@ -3,5 +3,5 @@
     "emberprobe.transport": "swd",
     "emberprobe.adapterSpeedKhz": 1000,
     "emberprobe.armToolchainPath": "D:/.stm32/clion-toolchain/clion-toolchain/clion工具链组件/gcc-arm-none-eabi-10.3-2021.10/bin",
-    "cmake.sourceDirectory": "D:/.User/.User/.专业/.工创赛/小工训/xiaogongxun/Drivers/CMSIS/NN"
+    "cmake.sourceDirectory": "C:/Users/29380/Desktop/xgx/STM32_ElectricControl/Drivers/CMSIS/NN"
 }

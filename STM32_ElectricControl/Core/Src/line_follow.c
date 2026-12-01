@@ -1,7 +1,9 @@
 #include "line_follow.h"
 #include "chassis.h"
+#include "pid.h"
 #include "zdt42_can.h"
 #include <string.h>
+#include <math.h>
 
 #define STEER_FRAME_SIZE 9U
 #define STEER_CMD 0x22U
@@ -13,18 +15,14 @@
 #define RUN_RETRY_MS 500U
 #define LINE_SPEED_MM_S 240.0f   /* 前进速度 240 mm/s（约 76 RPM/轮）。360 实测不行后回退 */
 
-/* ---- ★本地 PD 控制环（架构重构：从 K230 搬过来） ----
-   K230 只发线的像素误差 error_px(-320~320)，F407 在本地闭环。
-   归一化 err = error_px/320 (±1)，控制量是物理角速度 omega(rad/s)。
-   P: err * OMEGA_MAX  —— 满偏时接近最大角速度
-   D: (err - last_err) * OMEGA_D —— 抑制转过头 */
-#define ERROR_PX_NORM     320.0f   /* 误差归一化基准（画面半宽） */
-#define OMEGA_MAX         1.8f     /* 满偏时的角速度 rad/s */
-#define OMEGA_D           0.9f     /* 微分增益：err 变化时反向收舵 */
-
-/* omega 一阶低通：抑制 steer 帧间跳变导致的轮速猛冲。
-   alpha 越大跟随越快（1.0 = 不滤波）。0.35 约 2~3 帧时间常数。 */
-#define OMEGA_FILTER_ALPHA  0.35f
+/* Normalize the pixel error to +/-1. The output is yaw rate in rad/s. */
+#define ERROR_PX_NORM      320.0f
+#define OMEGA_MAX          1.8f
+#define LINE_FOLLOW_KP     1.8f
+#define LINE_FOLLOW_KI     0.0f       /* Enable after tuning P and D on the car. */
+#define LINE_FOLLOW_KD     0.018f     /* 0.9 per sample at the nominal 20 ms period. */
+#define NOMINAL_SAMPLE_S   0.020f
+#define OMEGA_FILTER_S     0.037f     /* Gives alpha about 0.35 at 20 ms. */
 
 /* ---- 动态减速：大偏差降速，给控制器更多反应时间（开源共识） ----
    偏差小全速 240，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
@@ -45,19 +43,49 @@ static uint8_t frame_size;
 static bool armed;
 static bool run_sent;
 static bool stream_seen;
-static bool fresh_sample;
+static bool valid_sample;
+static bool sample_pending;
 static uint32_t last_run_ms;
 static uint32_t last_steer_ms;
-static float omega_filtered;   /* 一阶低通后的转向角速度 rad/s */
-static float err_norm_last;    /* 上一帧归一化误差，D 项用 */
+static uint32_t last_pid_ms;
+static float omega_filtered;
+static PIDController steering_pid = {
+    .kp = LINE_FOLLOW_KP,
+    .ki = LINE_FOLLOW_KI,
+    .kd = LINE_FOLLOW_KD,
+    .output_min = -OMEGA_MAX,
+    .output_max = OMEGA_MAX
+};
 
+static void ResetSteering(void)
+{
+    PID_Reset(&steering_pid);
+    omega_filtered = 0.0f;
+    line_follow.pid_dt_ms = 0U;
+}
+
+bool LineFollow_SetGains(float kp, float ki, float kd)
+{
+    if (!isfinite(kp) || !isfinite(ki) || !isfinite(kd) || kp < 0.0f || ki < 0.0f || kd < 0.0f)
+    {
+        return false;
+    }
+    steering_pid.kp = kp;
+    steering_pid.ki = ki;
+    steering_pid.kd = kd;
+    line_follow.kp = kp;
+    line_follow.ki = ki;
+    line_follow.kd = kd;
+    ResetSteering();
+    return true;
+}
 
 static void ArmReceive(void)
 {
     (void)HAL_UART_Receive_IT(vision_uart, &uart_byte, 1U);
 }
 
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
+void LineFollow_RxCplt(UART_HandleTypeDef *uart)
 {
     if (uart != vision_uart || HAL_UART_GetError(uart) != HAL_UART_ERROR_NONE)
     {
@@ -77,7 +105,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
     ArmReceive();
 }
 
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
+void LineFollow_UartError(UART_HandleTypeDef *uart)
 {
     if (uart == vision_uart)
     {
@@ -95,12 +123,14 @@ static bool SendText(const char *text)
     return false;
 }
 
-/* Hold 只切状态、不再急停：
-   - 帧间短暂丢帧/丢线时保留 chassis target，车按上一帧 steer 继续走，不再"卡一卡"；
-   - 真正的停机只在 LineFollow_Stop / KEY0 急停 / 长时失联兜底时做。 */
+/* Keep the last chassis target during a short interruption. */
 static void Hold(LineFollowState state)
 {
-    line_follow.state = state;
+    if (line_follow.state != state)
+    {
+        ResetSteering();
+        line_follow.state = state;
+    }
 }
 
 /* 十字事件：完全忽略，只计数，不做任何操作。
@@ -156,7 +186,8 @@ static void OnSteer(uint32_t now)
         /* 带不带十字标志都照常刷新流状态，避免误判断流停机 */
         last_steer_ms = now;
         stream_seen = true;
-        fresh_sample = true;
+        valid_sample = true;
+        sample_pending = true;
     }
 }
 
@@ -238,6 +269,7 @@ static void ParseByte(uint8_t byte, uint32_t now)
 void LineFollow_Init(UART_HandleTypeDef *uart)
 {
     vision_uart = uart;
+    (void)LineFollow_SetGains(LINE_FOLLOW_KP, LINE_FOLLOW_KI, LINE_FOLLOW_KD);
     ArmReceive();
 }
 
@@ -252,7 +284,8 @@ void LineFollow_Start(void)
     armed = true;
     run_sent = false;
     stream_seen = false;
-    fresh_sample = false;
+    valid_sample = false;
+    sample_pending = false;
     last_run_ms = HAL_GetTick() - RUN_RETRY_MS;
     frame_size = 0U;
     rx_tail = rx_head;
@@ -261,8 +294,7 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
-    omega_filtered = 0.0f;   /* 重启时清掉滤波状态，避免残留旧转向 */
-    err_norm_last = 0.0f;    /* D 项状态清零 */
+    ResetSteering();
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
 
@@ -271,10 +303,60 @@ void LineFollow_Stop(void)
     if (line_follow.state != LINE_FOLLOW_STOPPED)
     {
         armed = false;
+        ResetSteering();
+        line_follow.steer = 0;
         Chassis_Stop();
         line_follow.state = LINE_FOLLOW_STOPPED;
         (void)SendText("$STOP\n");
     }
+}
+
+static void ApplySteeringSample(void)
+{
+    if ((line_follow.flags & LINE_LOST_FLAG) != 0U)
+    {
+        ResetSteering();
+        line_follow.state = LINE_FOLLOW_LOST_LINE;
+    }
+    else
+    {
+        uint32_t interval_ms = last_steer_ms - last_pid_ms;
+        if (interval_ms >= STREAM_TIMEOUT_MS)
+        {
+            ResetSteering();
+        }
+        if (steering_pid.has_previous && interval_ms == 0U)
+        {
+            return;
+        }
+
+        const float dt_s = steering_pid.has_previous ? (float)interval_ms * 0.001f : 0.0f;
+        const float filter_dt_s = steering_pid.has_previous ? dt_s : NOMINAL_SAMPLE_S;
+        /* A line on the right needs negative yaw in the chassis frame. */
+        const float error = -(float)line_follow.error_px / ERROR_PX_NORM;
+        const float omega = PID_Update(&steering_pid, error, dt_s);
+        omega_filtered += filter_dt_s / (OMEGA_FILTER_S + filter_dt_s) * (omega - omega_filtered);
+        last_pid_ms = last_steer_ms;
+        line_follow.pid_dt_ms = dt_s > 0.0f ? interval_ms : 0U;
+        ++line_follow.pid_updates;
+        line_follow.state = LINE_FOLLOW_TRACKING;
+    }
+
+    line_follow.steer = (int16_t)(omega_filtered / OMEGA_MAX * (float)STEER_LIMIT);
+    float speed = LINE_SPEED_MM_S;
+    const int16_t abs_steer = line_follow.steer < 0 ? (int16_t)-line_follow.steer : line_follow.steer;
+    if (abs_steer > TURN_SPEED_START)
+    {
+        const float t = (float)(abs_steer - TURN_SPEED_START) /
+                        (float)(STEER_LIMIT - TURN_SPEED_START);
+        speed = LINE_SPEED_MM_S - t * (LINE_SPEED_MM_S - TURN_MIN_SPEED);
+        if (speed < TURN_MIN_SPEED)
+        {
+            speed = TURN_MIN_SPEED;
+        }
+    }
+    const ChassisVelocity velocity = {speed, 0.0f, omega_filtered};
+    Chassis_SetVelocity(&velocity);
 }
 
 void LineFollow_Update(void)
@@ -289,7 +371,9 @@ void LineFollow_Update(void)
         handled_rx_errors = rx_errors;
         frame_size = 0U;
         rx_tail = rx_head;
-        fresh_sample = false;
+        valid_sample = false;
+        sample_pending = false;
+        ResetSteering();
     }
     const uint32_t now = HAL_GetTick();
     const uint8_t rx_end = rx_head;
@@ -320,7 +404,7 @@ void LineFollow_Update(void)
             ++line_follow.run_tx_frames;
         }
     }
-    if (!fresh_sample || line_follow.rx_errors != handled_rx_errors ||
+    if (!valid_sample || line_follow.rx_errors != handled_rx_errors ||
         now - last_steer_ms >= STREAM_TIMEOUT_MS)
     {
         /* 短时丢帧：只切 STALE 状态，不停车 —— chassis target 保留上一帧
@@ -330,6 +414,7 @@ void LineFollow_Update(void)
         if (stream_seen && armed && now - last_steer_ms >= STALL_STOP_MS)
         {
             stream_seen = false;
+            line_follow.steer = 0;
             Chassis_Stop();
             (void)Zdt42_StopAllFast();
         }
@@ -338,41 +423,9 @@ void LineFollow_Update(void)
     {
         Hold(LINE_FOLLOW_WAIT_CHASSIS);
     }
-    else
+    else if (sample_pending)
     {
-        /* ★本地 PD：error_px(感知量) → omega(物理量)，全在 F407 闭环。
-           err 归一化到 ±1，P 项 = err*OMEGA_MAX，D 项 = Δerr*OMEGA_D。
-           丢线时 error_px=0 → err=0 → omega 归零直行。 */
-        const float err_norm = (float)line_follow.error_px / ERROR_PX_NORM;
-        const float d_term = (err_norm - err_norm_last) * OMEGA_D;
-        err_norm_last = err_norm;
-        float omega_target = err_norm * OMEGA_MAX + d_term;
-        /* omega 限幅 ±OMEGA_MAX，防 D 项瞬态冲过头 */
-        if (omega_target > OMEGA_MAX) omega_target = OMEGA_MAX;
-        if (omega_target < -OMEGA_MAX) omega_target = -OMEGA_MAX;
-        /* 车体系 yaw 符号取反：线在右(error>0)需要右转(omega<0) */
-        omega_target = -omega_target;
-        omega_filtered += OMEGA_FILTER_ALPHA * (omega_target - omega_filtered);
-
-        /* 诊断：把本地算出的 omega 反算成 steer(±1000) 存进状态，方便日志 */
-        line_follow.steer = (int16_t)(omega_filtered / OMEGA_MAX * 1000.0f);
-
-        /* 动态减速：|steer| 越大速度越低，线性插值到 TURN_MIN_SPEED */
-        float speed = LINE_SPEED_MM_S;
-        const int16_t abs_steer = line_follow.steer < 0 ? (int16_t)-line_follow.steer : line_follow.steer;
-        if (abs_steer > TURN_SPEED_START)
-        {
-            const float t = (float)(abs_steer - TURN_SPEED_START) /
-                            (float)(1000 - TURN_SPEED_START);
-            speed = LINE_SPEED_MM_S - t * (LINE_SPEED_MM_S - TURN_MIN_SPEED);
-            if (speed < TURN_MIN_SPEED)
-            {
-                speed = TURN_MIN_SPEED;
-            }
-        }
-        ChassisVelocity velocity = {speed, 0.0f, omega_filtered};
-        Chassis_SetVelocity(&velocity);
-        line_follow.state = ((line_follow.flags & LINE_LOST_FLAG) != 0U)
-                            ? LINE_FOLLOW_LOST_LINE : LINE_FOLLOW_TRACKING;
+        sample_pending = false;
+        ApplySteeringSample();
     }
 }

@@ -22,7 +22,7 @@
 #include "stm32f4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#if defined(ZDT42_VISION_TARGET)
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
 #include "usart.h"
 #endif
 /* USER CODE END Includes */
@@ -290,6 +290,12 @@ void CAN2_SCE_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+#if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+void USART1_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart1);
+}
+#endif
 #if defined(ZDT42_VISION_TARGET)
 void USART3_IRQHandler(void)
 {

@@ -1,49 +1,94 @@
 {
-    "version": "0.2.0",
-    "configurations": [
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ROBOT_CAN — 机构调试 · USART1 上位机",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/robot_can/xiaogongxun_robot.elf",
+      "loadFiles": [
         {
-            "name": "EmberProbe - 烧录并调试 ZDT42_VISION",
-            "type": "emberprobe",
-            "request": "launch",
-            "cwd": "${workspaceFolder}/MDK-ARM",
-            "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.axf",
-            "loadFiles": [
-                {
-                    "file": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.hex",
-                    "format": "hex"
-                }
-            ],
-            "preLaunchTask": "Keil: build ZDT42_VISION",
-            "runToEntryPoint": "main"
-        },
-        {
-            "name": "EmberProbe - 附加 ZDT42_VISION",
-            "type": "emberprobe",
-            "request": "attach",
-            "cwd": "${workspaceFolder}/MDK-ARM",
-            "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.axf"
-        },
-        {
-            "name": "EmberProbe - 烧录并调试 ZDT42_CAN1",
-            "type": "emberprobe",
-            "request": "launch",
-            "cwd": "${workspaceFolder}/MDK-ARM",
-            "executable": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.axf",
-            "loadFiles": [
-                {
-                    "file": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.hex",
-                    "format": "hex"
-                }
-            ],
-            "preLaunchTask": "Keil: build ZDT42_CAN1",
-            "runToEntryPoint": "main"
-        },
-        {
-            "name": "EmberProbe - 附加 ZDT42_CAN1",
-            "type": "emberprobe",
-            "request": "attach",
-            "cwd": "${workspaceFolder}/MDK-ARM",
-            "executable": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.axf"
+          "file": "${workspaceFolder}/MDK-ARM/robot_can/xiaogongxun_robot.elf",
+          "format": "elf"
         }
-    ]
+      ],
+      "preLaunchTask": "Keil: build ROBOT_CAN",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "附加 ROBOT_CAN（使用当前固件）",
+      "type": "emberprobe",
+      "request": "attach",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/robot_can/xiaogongxun_robot.elf"
+    },
+    {
+      "name": "ZDT42_VISION — 视觉循迹 · USART3",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build ZDT42_VISION",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "附加 ZDT42_VISION（使用当前固件）",
+      "type": "emberprobe",
+      "request": "attach",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/zdt42_vision/xiaogongxun_vision.elf"
+    },
+    {
+      "name": "ZDT42_CAN1 — 底盘前后左右自检",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/zdt42_can1/xiaogongxun_zdt42.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build ZDT42_CAN1",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "CAN_TEST_16M — 双 CAN 发帧 · 16 MHz",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/can_test_16m/xiaogongxun_can_test_16m.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/can_test_16m/xiaogongxun_can_test_16m.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build CAN_TEST_16M",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "xiaogongxun — 双 CAN 发帧 · 168 MHz",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/xiaogongxun/xiaogongxun.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/xiaogongxun/xiaogongxun.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build xiaogongxun",
+      "runToEntryPoint": "main"
+    }
+  ]
 }
