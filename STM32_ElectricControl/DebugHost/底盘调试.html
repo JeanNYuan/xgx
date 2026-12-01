@@ -69,7 +69,7 @@ pre{background:#0d1520;border:1px solid var(--line);border-radius:8px;padding:10
       <span></span>
     </div>
     <div class="row"><button id="disable" class="danger">全部失能（锁存）</button></div>
-    <p class="note">按住方向键连续运行，松开即停。命令经无线串口发到 F407 USART1，回执和遥测走同一串口。</p>
+    <p class="note">按住页面按钮或键盘方向键连续运行，松开即停。键盘：↑↓←→ / WASD 平移，Q/E 转向，空格停车。命令经无线串口发到 F407 USART1，回执和遥测走同一串口。</p>
   </section>
 
   <section>
@@ -102,7 +102,9 @@ pre{background:#0d1520;border:1px solid var(--line);border-radius:8px;padding:10
 const $=id=>document.getElementById(id);
 let port=null,reader=null,writer=null,keepReading=false;
 let buffer=new Uint8Array(0),rxBytes=0,frames=0,lastTelemetry=0,seq=(Math.random()*0xffffffff)>>>0;
-let pending=null,activeDir=null,busy=false,driveTimer=null,logs=[];
+let pending=null,activeDir=null,activeSource=null,busy=false,driveTimer=null,logs=[];
+const keyDirs=new Map();
+const KEYMAP={ArrowUp:"forward",ArrowDown:"back",ArrowLeft:"left",ArrowRight:"right",w:"forward",s:"back",a:"left",d:"right",q:"ccw",e:"cw"};
 
 function crc16(data){let crc=65535;for(const b of data){crc^=b<<8;for(let n=0;n<8;n++)crc=((crc<<1)^((crc&32768)?4129:0))&65535;}return crc;}
 function frame(kind,payload){const b=new Uint8Array(payload.length+12),v=new DataView(b.buffer);b[0]=165;b[1]=90;b[2]=1;b[3]=kind;v.setUint32(4,seq,true);v.setUint16(8,payload.length,true);b.set(payload,10);v.setUint16(b.length-2,crc16(b.subarray(2,b.length-2)),true);return b;}
@@ -167,17 +169,38 @@ function startDir(dir){
 }
 function stopDir(){
   if(driveTimer){clearInterval(driveTimer);driveTimer=null;}
-  activeDir=null;document.querySelectorAll("[data-dir]").forEach(b=>b.classList.remove("active"));
+  activeDir=null;activeSource=null;document.querySelectorAll("[data-dir]").forEach(b=>b.classList.remove("active"));
   if(writer)doSend(10);
 }
 document.querySelectorAll("[data-dir]").forEach(b=>{
-  b.addEventListener("pointerdown",e=>{e.preventDefault();b.setPointerCapture(e.pointerId);startDir(b.dataset.dir);});
-  b.addEventListener("pointerup",()=>stopDir());
-  b.addEventListener("pointercancel",()=>stopDir());
-  b.addEventListener("lostpointercapture",()=>stopDir());
+  b.addEventListener("pointerdown",e=>{e.preventDefault();b.setPointerCapture(e.pointerId);startDir(b.dataset.dir);activeSource="pointer";});
+  b.addEventListener("pointerup",()=>{if(activeSource==="pointer")stopDir();});
+  b.addEventListener("pointercancel",()=>{if(activeSource==="pointer")stopDir();});
+  b.addEventListener("lostpointercapture",()=>{if(activeSource==="pointer")stopDir();});
 });
-$("stop").onclick=()=>stopDir();
-$("disable").onclick=()=>{stopDir();doSend(8);};
+window.addEventListener("keydown",e=>{
+  const tag=(e.target&&e.target.tagName||"").toUpperCase();
+  if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return;
+  if(e.code==="Space"){e.preventDefault();keyDirs.clear();stopDir();return;}
+  const dir=KEYMAP[e.key.length===1?e.key.toLowerCase():e.key];
+  if(!dir)return;
+  e.preventDefault();
+  if(e.repeat||keyDirs.has(e.key))return;
+  keyDirs.set(e.key,dir);
+  startDir(dir);activeSource="key";
+});
+window.addEventListener("keyup",e=>{
+  const dir=KEYMAP[e.key.length===1?e.key.toLowerCase():e.key];
+  if(!dir)return;
+  e.preventDefault();
+  if(!keyDirs.delete(e.key))return;
+  if(keyDirs.size){startDir(keyDirs.values().next().value);activeSource="key";}
+  else if(activeSource==="key")stopDir();
+});
+window.addEventListener("blur",()=>{keyDirs.clear();stopDir();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){keyDirs.clear();stopDir();}});
+$("stop").onclick=()=>{keyDirs.clear();stopDir();};
+$("disable").onclick=()=>{keyDirs.clear();stopDir();doSend(8);};
 
 async function readLoop(){
   keepReading=true;
@@ -206,7 +229,7 @@ $("connect").onclick=async()=>{
   }catch(e){log("连接失败："+e.message);}
 };
 $("disconnect").onclick=async()=>{
-  stopDir();keepReading=false;
+  keyDirs.clear();stopDir();keepReading=false;
   try{if(reader)await reader.cancel();}catch(e){}
   try{if(writer)writer.releaseLock();}catch(e){}
   try{if(port)await port.close();}catch(e){}
