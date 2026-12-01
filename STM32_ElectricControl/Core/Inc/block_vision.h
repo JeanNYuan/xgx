@@ -1,0 +1,36 @@
+#ifndef BLOCK_VISION_H
+#define BLOCK_VISION_H
+#include "stm32f4xx_hal.h"
+#include <stdbool.h>
+
+/* 物块 K230 对位视觉：USART2 (PA2/PA3) 收 $BLOCKS 文本帧。
+   画面左右 dx -> 车前后 vx（dx<0 物体在左 -> 车前进 +X）
+   画面上下 dy -> 龙门架 6 号轴（前后）相对移动
+   aligned=1 -> GRAB_OK 事件，停稳等待抓取。 */
+
+typedef struct
+{
+    uint8_t order[4];       /* 如 "RGB"，'?'=未识别 */
+    int16_t dx;             /* 画面水平偏差 px，负=物体在左=车前方 */
+    int16_t dy;             /* 画面垂直偏差 px */
+    int16_t deg_x100;       /* 偏角×100 */
+    uint8_t aligned;        /* 1=对准可抓 */
+    uint8_t state;          /* 0=OK 8=目标不在画面 9=不足3块 */
+    uint32_t frames;        /* 有效帧计数 */
+    uint32_t bad_frames;
+    uint32_t grab_events;   /* GRAB_OK 上升沿次数 */
+    uint32_t last_frame_ms;
+} BlockVisionStatus;
+
+extern volatile BlockVisionStatus block_vision;
+
+void BlockVision_Init(UART_HandleTypeDef *uart);
+/* 在 HAL_UART_RxCpltCallback 里分发物块串口字节 */
+void BlockVision_RxCplt(UART_HandleTypeDef *uart);
+/* 主循环调用：解析缓冲 + 对位闭环（仅巡线未启用时接管） */
+void BlockVision_Update(void);
+/* 上位机切换：1=启用物块对位(停巡线) 0=退出物块对位 */
+void BlockVision_SetEnabled(bool enabled);
+bool BlockVision_IsEnabled(void);
+
+#endif

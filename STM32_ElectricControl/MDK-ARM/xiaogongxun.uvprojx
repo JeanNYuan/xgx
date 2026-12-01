@@ -702,6 +702,7 @@
           <Files>
             <File><FileName>line_follow.c</FileName><FileType>1</FileType><FilePath>../Core/Src/line_follow.c</FilePath></File>
             <File><FileName>pid.c</FileName><FileType>1</FileType><FilePath>../Core/Src/pid.c</FilePath></File>
+            <File><FileName>block_vision.c</FileName><FileType>1</FileType><FilePath>../Core/Src/block_vision.c</FilePath></File>
           </Files>
         </Group>
       </Groups>
@@ -1402,6 +1403,7 @@
           <Files>
             <File><FileName>line_follow.c</FileName><FileType>1</FileType><FilePath>../Core/Src/line_follow.c</FilePath></File>
             <File><FileName>pid.c</FileName><FileType>1</FileType><FilePath>../Core/Src/pid.c</FilePath></File>
+            <File><FileName>block_vision.c</FileName><FileType>1</FileType><FilePath>../Core/Src/block_vision.c</FilePath></File>
           </Files>
         </Group>
       </Groups>
@@ -2102,6 +2104,7 @@
           <Files>
             <File><FileName>line_follow.c</FileName><FileType>1</FileType><FilePath>../Core/Src/line_follow.c</FilePath></File>
             <File><FileName>pid.c</FileName><FileType>1</FileType><FilePath>../Core/Src/pid.c</FilePath></File>
+            <File><FileName>block_vision.c</FileName><FileType>1</FileType><FilePath>../Core/Src/block_vision.c</FilePath></File>
           </Files>
         </Group>
       </Groups>
@@ -2664,6 +2667,7 @@
           <Files>
             <File><FileName>line_follow.c</FileName><FileType>1</FileType><FilePath>../Core/Src/line_follow.c</FilePath></File>
             <File><FileName>pid.c</FileName><FileType>1</FileType><FilePath>../Core/Src/pid.c</FilePath></File>
+            <File><FileName>block_vision.c</FileName><FileType>1</FileType><FilePath>../Core/Src/block_vision.c</FilePath></File>
           </Files>
         </Group>
       </Groups>
@@ -3295,6 +3299,7 @@
           <Files>
             <File><FileName>line_follow.c</FileName><FileType>1</FileType><FilePath>../Core/Src/line_follow.c</FilePath></File>
             <File><FileName>pid.c</FileName><FileType>1</FileType><FilePath>../Core/Src/pid.c</FilePath></File>
+            <File><FileName>block_vision.c</FileName><FileType>1</FileType><FilePath>../Core/Src/block_vision.c</FilePath></File>
           </Files>
         </Group>
       </Groups>

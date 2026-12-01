@@ -297,6 +297,11 @@ void USART1_IRQHandler(void)
 }
 #endif
 #if defined(ZDT42_VISION_TARGET)
+void USART2_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart2);
+}
+
 void USART3_IRQHandler(void)
 {
   HAL_UART_IRQHandler(&huart3);

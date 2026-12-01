@@ -6,6 +6,7 @@
 #include <math.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
+#include "block_vision.h"
 #endif
 
 volatile RobotCanCommand robot_can = {
@@ -50,7 +51,8 @@ void RobotCan_Poll(void)
             accepted = true;
         }
         else if (!latched && (robot_can.vision_enabled == 0U ||
-                             request == ROBOT_MANUAL_MODE || request == ROBOT_PID_GAINS))
+                             request == ROBOT_MANUAL_MODE || request == ROBOT_PID_GAINS ||
+                             request == ROBOT_BLOCK_MODE || request == ROBOT_BLOCK_EXIT))
         {
             switch (request)
             {
@@ -115,6 +117,23 @@ void RobotCan_Poll(void)
 #endif
                     break;
                 case ROBOT_CHASSIS_STOP: manual_chassis = false; Chassis_Stop(); accepted = true; break;
+                case ROBOT_BLOCK_MODE:
+#if defined(ZDT42_VISION_TARGET)
+                    robot_can.vision_enabled = 0U;   /* 停巡线，让出底盘 */
+                    manual_chassis = false;
+                    Chassis_Stop();
+                    BlockVision_SetEnabled(true);
+                    accepted = true;
+#endif
+                    break;
+                case ROBOT_BLOCK_EXIT:
+#if defined(ZDT42_VISION_TARGET)
+                    BlockVision_SetEnabled(false);
+                    LineFollow_Start();              /* 回巡线 */
+                    robot_can.vision_enabled = 1U;
+                    accepted = true;
+#endif
+                    break;
                 default: break;
             }
         }

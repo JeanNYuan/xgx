@@ -33,13 +33,15 @@ extern "C" {
 /* USER CODE END Includes */
 
 extern UART_HandleTypeDef huart1;
-extern UART_HandleTypeDef huart3;   /* K230 视觉板 PB10/PB11 */
+extern UART_HandleTypeDef huart2;   /* 物块 K230：PA2=TX / PA3=RX */
+extern UART_HandleTypeDef huart3;   /* 巡线 K230 视觉板 PB10/PB11 */
 
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */
 
 void MX_USART1_UART_Init(void);
+void MX_USART2_UART_Init(void);
 void MX_USART3_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */

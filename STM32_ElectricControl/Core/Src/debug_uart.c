@@ -2,9 +2,11 @@
 #include "robot_can.h"
 #include "zdt42_can.h"
 #include "dm4310.h"
+#include "usart.h"
 #include <string.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
+#include "block_vision.h"
 #endif
 
 /* A5 5A, version=1, kind, sequence(u32), payload length(u16),
@@ -146,7 +148,7 @@ static void Command(void)
         Ack(sequence, action, 1, true);
         return;
     }
-    if (action > ROBOT_PID_GAINS)
+    if (action > ROBOT_BLOCK_EXIT)
     {
         Ack(sequence, action, -1, true);
         return;
@@ -270,6 +272,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
         (void)HAL_UART_Receive_IT(port, &rx_byte, 1U);
     }
 #if defined(ZDT42_VISION_TARGET)
+    else if (uart == &huart2)
+    {
+        BlockVision_RxCplt(uart);   /* 物块 K230 $BLOCKS */
+    }
     else
     {
         LineFollow_RxCplt(uart);

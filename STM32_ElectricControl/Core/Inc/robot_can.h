@@ -17,7 +17,9 @@ typedef enum {
     ROBOT_CHASSIS_STOP = 10,
     ROBOT_MANUAL_MODE = 11,
     ROBOT_VISION_MODE = 12,
-    ROBOT_PID_GAINS = 13
+    ROBOT_PID_GAINS = 13,
+    ROBOT_BLOCK_MODE = 14,   /* 启用物块对位：停巡线，USART2 接管 */
+    ROBOT_BLOCK_EXIT = 15    /* 退出物块对位：回巡线模式 */
 } RobotRequest;
 typedef struct {
     uint32_t address, speed_rpm, acceleration;

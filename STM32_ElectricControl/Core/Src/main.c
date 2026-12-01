@@ -33,6 +33,9 @@
 #endif
 #if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
 #include "robot_can.h"
+#if defined(ZDT42_VISION_TARGET)
+#include "block_vision.h"
+#endif
 #include "debug_uart.h"
 #include "usart.h"
 #endif
@@ -171,9 +174,11 @@ int main(void)
   DebugUart_Init(&huart1);
 #endif
 #if defined(ZDT42_VISION_TARGET)
-  MX_USART3_UART_Init();   /* K230 视觉板 PB10/PB11；USART1 保留给 debug */
+  MX_USART3_UART_Init();   /* 巡线 K230 视觉板 PB10/PB11；USART1 保留给 debug */
   LineFollow_Init(&huart3);
   LineFollow_Start();
+  MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3 */
+  BlockVision_Init(&huart2);
 #elif defined(ROBOT_CAN_TARGET)
   /* Commands arrive from the dedicated debug UART or EmberProbe. */
 #elif CHASSIS_BOOT_MODE == 2
@@ -205,6 +210,7 @@ int main(void)
     {
       LineFollow_Update();
     }
+    BlockVision_Update();   /* 物块对位：仅物块模式启用且巡线未启用时接管 */
 #endif
     /* Chassis_Update() pumps Zdt42_Poll() and dispatches one motor command
        per slot, so do not call Zdt42_Poll() here as well. */
