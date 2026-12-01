@@ -8,11 +8,13 @@
 # 串口协议（对位模式=连续流式上报，每帧节流 ~20ms）：
 #   $BLOCKS,<order>,<dx>,<dy>,<deg_x100>,<aligned>,<state>\n
 #     order   = 左中右颜色，如 RGB；? 表示该工位未识别到
-#     dx,dy   = 目标色块相对爪基准点的像素偏差
+#     dx,dy   = 目标色块相对爪基准点的像素偏差（320x240 计算坐标系，与 F407 增益同量纲）
 #     deg_x100 = 水平偏角×100（atan(dx/F_PX)，正=物块在画面右侧）
 #     aligned = 1=已对准（可下放爪夹） 0=未对准
 #     state   = 0 找到目标物块 / 8 画面无目标（★2026-12-01 起不再要求三块齐全）
 #   目标选择：画面只有一个物块就直接对准；多个则对准最靠右的那个（不再按工位归属）
+#   ★显示/计算分离：sensor 通道0=640x480 整屏显示，通道1=320x240 硬件缩放做检测，
+#     检测参数保持 320 系（F407 的 dx/dy 增益也是按 320 系标定，避免超调摇摆）。
 #   接收指令：$SLOT,<0/1/2>\n  旧工位指令（默认抓取模式不再使用，保留兼容）
 # =============================================================
 
@@ -22,33 +24,37 @@ GRAB_SLOT    = 1        # 抓取目标工位：0=左 1=中 2=右（仅 TARGET_CO
 RING_MODE    = False    # 放料圆环模式（$MODE,RING 进入 / $MODE,BLOCK 退出）
 TARGET_COLOR = None     # 颜色目标模式："R"/"G"/"B"=按颜色锁定（电控 $TARGET,<色> 下发，
                         # 从右往左逐个抓时用它，块不在家/残缺/出画都跟得住）；None=按工位（可被 $SLOT 指令切换）
-SLOT_X       = [170, 320, 470]  # 三个工位中心 x（640x480，app.py 实拍验证值 ×2）
-SLOT_TOL     = 80       # 色块质心距工位中心的最大距离（640x480，原 40×2）
-AREA_MIN     = 10000    # 最小色块面积(px^2)（640x480，原 2500×4）
+# ★2026-12-01 二次优化：显示走通道0 640x480 全屏，检测走通道1 320x240（硬件下采样）。
+#   下列检测参数全部按【320x240 计算坐标系】标定，与 F407 的 dx/dy 增益同量纲；
+#   上一版直接把 320 系 dx/dy 翻倍到 640 系，导致车速/龙门架脉冲翻倍、来回超调摇摆。
+SLOT_X       = [85, 160, 235]  # 三个工位中心 x（320x240，app.py 实拍值）
+SLOT_TOL     = 40       # 色块质心距工位中心的最大距离（320x240）
+AREA_MIN     = 2500     # 最小色块面积(px^2)（320x240）
 STABLE_N     = 3        # 色序稳定 N 帧才上报（对位偏差不受此限制，连续发）
 
 # ---- 对位参数（★上车标定）----
-F_PX          = 520.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=atan(dx/F_PX)。
-                         # 同视场角下 640x480 相对 320x240 像素坐标翻倍，故 260×2=520。
+F_PX          = 260.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=atan(dx/F_PX)。
+                         # 按 320x240 标定（app.py 实拍值），与 F407 增益同量纲。
                          # 标定：把物块摆在已知横向偏移 L(cm) 处、相机高 H(cm)，
                          # 理论偏角=degrees(atan(L/H))，反推 F_PX=dx/tan(角)
 ALIGN_TOL_DEG = 3.0     # 水平偏角容差（度）：|deg|<=此值算对准
-DY_TOL_PX     = 15      # 纵向容差(px)：|dy|<=此值算对准（前后位置）
+DY_TOL_PX     = 8       # 纵向容差(px)，320 系（原 640 系 15÷2）
 ALIGN_HOLD_N  = 3       # 对准条件连续 N 帧成立才置 aligned=1（防边界抖动）
 SEND_MS       = 20      # 流式上报节流(ms)
+PRINT_MS      = 500     # 控制台打印节流(ms)：逐帧 print 在低帧率下额外拖慢
 
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
 # 图纸上 3 个固定【彩色】虚线多层圆环 = 放置点：红环放红块、黄环放黄块、
 # 蓝环放蓝块——颜色即身份，电控用 $TARGET,<R/Y/B> 指定当前要放的环。
 # 已放的环（环心叠了同色实心块）自动剔除。放置容差比抓取紧：
 RING_ALIGN_TOL_DEG = 2.0
-RING_DY_TOL_PX     = 10
+RING_DY_TOL_PX     = 5
 RING_HOLD_N        = 4
-RING_AREA_MIN      = 1200   # 环带合并后面积下限（640x480，原 300×4）
-RING_MERGE_MARGIN  = 18     # 虚线段合并距离（原 9×2）
-RING_R_MIN, RING_R_MAX = 36, 100   # 环外接圆半径范围(px)（原 18~50 ×2）
-RING_CORE_AREA     = 320   # 环心 32x32 内同色面积 ≥ 此值 = 已放置（原 80×4）
-HELD_BLOCK_XY = (320, 316)  # 爪上拎着物块的画面位置（640x480，原 160,158 ×2）
+RING_AREA_MIN      = 300    # 环带合并后面积下限（320x240）
+RING_MERGE_MARGIN  = 9      # 虚线段合并距离（320x240）
+RING_R_MIN, RING_R_MAX = 18, 50   # 环外接圆半径范围(px)（320x240）
+RING_CORE_AREA     = 80     # 环心 16x16 内同色面积 ≥ 此值 = 已放置（320x240）
+HELD_BLOCK_XY = (160, 158)  # 爪上拎着物块的画面位置（320x240）
 
 # LAB 阈值 (l_lo,l_hi,a_lo,a_hi,b_lo,b_hi) —— CanMV K230 是 LAB 空间
 # ★ 2026-11-25 按实拍图重标（来自 app.py，已实拍验证）：
@@ -62,10 +68,11 @@ LAB_TH = {
 }
 # 实心块中心命中判据（排除空心环带误报，app.py 实拍验证：实心块≈400、环带≈0）
 # 注意与上面的环心判据 RING_CORE_AREA 区分，这里用独立名字 BLOCK_CORE_AREA
-BLOCK_CORE_ROI_HALF = 16
-BLOCK_CORE_AREA     = 300
-W, H = 640, 480
-GRAB_X, GRAB_Y = 320, 240  # 机械爪基准点=画面正中（640x480）
+BLOCK_CORE_ROI_HALF = 8    # 320 系 16x16 窗（app.py 实拍验证值）
+BLOCK_CORE_AREA     = 300  # 中心命中面积阈值仍是 320 系实拍值（实心块≈400）
+W, H = 640, 480       # 显示分辨率（通道0，全屏）
+CW, CH = 320, 240     # 检测分辨率（通道1，硬件下采样，几乎不占 CPU）
+GRAB_X, GRAB_Y = 160, 120  # 机械爪基准点（320 系，等效 640 系的 320,240）
 
 UART_ID, UART_BAUD = 1, 115200   # ★K230 物块板用 UART1（IO9=TX / IO10=RX）
 
@@ -89,8 +96,12 @@ def init():
     uart = UART(UART_ID, UART_BAUD)
     sensor = Sensor(width=W, height=H)
     sensor.reset()
+    # ★双通道：通道0 给屏幕（640x480 全屏），通道1 给算法（320x240 硬件缩放）。
+    #   两个通道由 ISP 同时输出，尺寸小的一路不吃 CPU —— 这是提帧率的关键。
     sensor.set_framesize(width=W, height=H, chn=CAM_CHN_ID_0)
     sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
+    sensor.set_framesize(width=CW, height=CH, chn=CAM_CHN_ID_1)
+    sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_1)
     # ★固件兼容：部分 K230 固件的 Sensor 没有这些手动设置方法，缺则跳过用默认。
     try:
         sensor.set_auto_exposure(False, exposure_us=20000)  # 固定曝光
@@ -115,7 +126,7 @@ def find_color(img, key):
     ★ 来自 app.py 实拍验证（2026-11-25）三处修正：
       1) margin 20→6：环带虚弧闭运算会焊成大 blob 误报块（实测 area 虚高 3.8 倍）；
          margin=6 只焊高光裂缝，不焊虚线缺口
-      2) 中心命中判据：blob 中心 32x32 窗内同色像素 >= BLOCK_CORE_AREA 才算实心块，
+      2) 中心命中判据：blob 中心 16x16 窗内同色像素 >= BLOCK_CORE_AREA 才算实心块，
          空心环带中心命中≈0（实测实心块≈400，环带≈0）
       3) 圆形度放宽 0.7~1.6（侧视圆柱扁宽）"""
     blobs = img.find_blobs(LAB_TH[key], area_threshold=AREA_MIN, merge=True, margin=6)
@@ -160,6 +171,27 @@ def find_rightmost_block(img, exclude_x=None):
     return best
 
 
+def find_all_blocks(img):
+    """★一次扫描三色，同时给出 order / 工位表 / 最右目标。
+    旧写法 detect() + find_rightmost_block() 每帧把 find_blobs 跑两遍（6 次全图），
+    是掉帧主因；默认抓取模式改用本函数，三色各扫一遍即可。"""
+    slots = {}
+    best = None
+    for key in "RGB":
+        r = find_color(img, key)
+        if r is None:
+            continue
+        cx, cy, w, h, blob = r
+        if best is None or cx > best[0]:
+            best = (cx, cy, key, blob)
+        dists = [abs(cx - sx) for sx in SLOT_X]
+        i = min(range(3), key=lambda k: dists[k])
+        if dists[i] <= SLOT_TOL and i not in slots:
+            slots[i] = (key, cx, cy, blob)
+    order = "".join(slots.get(i, ("?", 0, 0))[0] for i in range(3))
+    return order, slots, best
+
+
 def detect(img):
     """返回 (order, slots{idx:(color,cx,cy,blob)}, vis)"""
     slots = {}
@@ -179,7 +211,7 @@ def detect(img):
 
 def find_rings(img, key):
     """按颜色检测虚线多层圆环（彩环版）：环颜色 = LAB_TH[key]。
-    已放置判定：环心 32x32 内有同色实心块（area≥RING_CORE_AREA）→ 剔除。
+    已放置判定：环心 16x16 内有同色实心块（area≥RING_CORE_AREA）→ 剔除。
     返回按 x 排序的未放置环 [(cx, cy, r_est)]（bbox 中心，抗局部缺损）。"""
     blobs = img.find_blobs(LAB_TH[key], area_threshold=RING_AREA_MIN,
                            merge=True, margin=RING_MERGE_MARGIN)
@@ -193,7 +225,7 @@ def find_rings(img, key):
             continue
         cx, cy = b.x() + b.w() // 2, b.y() + b.h() // 2
         core = img.find_blobs(LAB_TH[key], area_threshold=RING_CORE_AREA,
-                              roi=(max(cx - 16, 0), max(cy - 16, 0), 32, 32),
+                              roi=(max(cx - 8, 0), max(cy - 8, 0), 16, 16),
                               merge=True)
         if core:                     # 环心有同色实心块 = 已放置
             continue
@@ -202,21 +234,31 @@ def find_rings(img, key):
     return rings
 
 
-def draw_debug(img, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
+def draw_debug(img_show, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
+    """把 320x240 检测结果画到 640x480 显示图上（所有坐标 ×2）。"""
+    s = W // CW
+
+    def rect2(blob):
+        x, y, w, h = blob.rect()
+        return (x * s, y * s, w * s, h * s)
+
     for sx in SLOT_X:
-        img.draw_line(sx, 80, sx, 400, color=(0, 255, 255), thickness=1)
+        img_show.draw_line(sx * s, 40 * s, sx * s, 200 * s,
+                           color=(0, 255, 255), thickness=1)
     for i, (key, cx, cy, blob) in slots.items():
-        img.draw_rectangle(blob.rect(), color=(0, 255, 0), thickness=2)
-        img.draw_string(blob.x(), blob.y() - 20, key, color=(255, 255, 255), scale=2)
+        img_show.draw_rectangle(rect2(blob), color=(0, 255, 0), thickness=2)
+        img_show.draw_string(blob.x() * s, blob.y() * s - 20, key,
+                             color=(255, 255, 255), scale=2)
     if target_blob is not None:
-        img.draw_rectangle(target_blob.rect(), color=(255, 0, 255), thickness=3)
-    img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=14, thickness=2)
-    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=2)
-    img.draw_string(4, 32, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
-                    color=(255, 0, 0), scale=2)
-    img.draw_string(4, 60, "FPS:%.1f" % fps, color=(200, 200, 200), scale=2)
+        img_show.draw_rectangle(rect2(target_blob), color=(255, 0, 255), thickness=3)
+    img_show.draw_cross(GRAB_X * s, GRAB_Y * s, color=(255, 0, 0), size=14, thickness=2)
+    img_show.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=2)
+    img_show.draw_string(4, 32, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
+                         color=(255, 0, 0), scale=2)
+    img_show.draw_string(4, 60, "FPS:%.1f (320x240 calc)" % fps,
+                         color=(200, 200, 200), scale=2)
     if aligned:
-        img.draw_string(4, 88, "ALIGNED - GRAB!", color=(0, 255, 0), scale=3)
+        img_show.draw_string(4, 88, "ALIGNED - GRAB!", color=(0, 255, 0), scale=3)
 
 
 def send(order, dx, dy, deg, aligned, state):
@@ -273,18 +315,22 @@ def main():
     align_cnt = 0
     grab_ok_sent = False
     last_send = 0
+    last_print = 0
     clock = time.clock()
     while True:
         os.exitpoint()
         clock.tick()
         handle_rx()
-        img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
-        order, slots = detect(img)
+        # ★通道0 只负责 640x480 全屏显示；通道1（硬件缩放到 320x240）才是检测输入
+        img_show = sensor.snapshot(chn=CAM_CHN_ID_0) if DEBUG_MODE else None
+        img = sensor.snapshot(chn=CAM_CHN_ID_1)
         dx = dy = 0
         deg = 0.0
-        state = 8   # 默认 8=没找到目标；找到即置 0（★不再要求三个工位全识别）
+        state = 8   # 默认 8=没找到目标；找到即置 0
         target_blob = None
         on_target = False
+        slots = {}
+        order = "???"
         if RING_MODE:
             # 放料模式：按 $TARGET 颜色找对应彩环（红块放红环，颜色即身份）
             if TARGET_COLOR:
@@ -313,8 +359,8 @@ def main():
                 state = 0
         else:
             # ★默认抓取模式：画面只有一个物块就直接对准它；多个则对准最靠右的那个。
-            #   不再按工位归属、也不要求三块齐全——单块偏画面任意位置都会锁定。
-            r = find_rightmost_block(img)
+            #   一次 find_all_blocks 同时算 order/工位/最右目标，避免重复扫两遍。
+            order, slots, r = find_all_blocks(img)
             if r is None:
                 state = 8   # 8 = 画面没有可识别物块
             else:
@@ -359,12 +405,14 @@ def main():
             last_send = now
 
         if DEBUG_MODE:
-            # ★640x480 图像直接整屏显示，不再只占左上角 1/4
-            draw_debug(img, slots, order, dx, dy, deg, aligned,
+            # ★通道0 原图 640x480 整屏显示；检测结果（320 系）按 ×2 画上去
+            draw_debug(img_show, slots, order, dx, dy, deg, aligned,
                        target_blob, clock.fps())
-            Display.show_image(img)
-        print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
-              % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
+            Display.show_image(img_show)
+        if time.ticks_diff(now, last_print) >= PRINT_MS:
+            print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
+                  % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
+            last_print = now
 
 
 if __name__ == "__main__":
