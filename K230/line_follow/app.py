@@ -595,7 +595,7 @@ def get_line_state(img, cam_w, cam_h, layout):
     # ★细线误检过滤（停车弯两条细线干扰修复）
     # 原理：细线是单帧/偶发跳变，主线是连续稳定的。单帧跳变忽略，
     #       连续 N 帧都在相近位置才认定为真的线（无论新旧位置）。
-    global _last_line_x, _reacquire_count, _reacquire_candidate
+    global _last_line_x, _reacquire_count, _reacquire_candidate, _coast_frames
     if line_x is None:
         # 丢线：清捕获计数，保留 _last_line_x 短暂沿用（防细线导致的间歇丢线抖动）
         _reacquire_count = 0
