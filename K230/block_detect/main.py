@@ -71,10 +71,6 @@ LAB_TH = {
     "G": [(20, 95, -70, -20, -10, 60)],   # 绿
     "B": [(20, 95, -20, 45, -70, -15)],   # 蓝（b 强负为主判据，a 放宽）
 }
-# 实心块中心命中判据（排除空心环带误报，app.py 实拍验证：实心块≈400、环带≈0）
-# 注意与上面的环心判据 RING_CORE_AREA 区分，这里用独立名字 BLOCK_CORE_AREA
-BLOCK_CORE_ROI_HALF = 8    # 320 系 16x16 窗（app.py 实拍验证值）
-BLOCK_CORE_AREA     = 300  # 中心命中面积阈值仍是 320 系实拍值（实心块≈400）
 W, H = 320, 240       # 采集/检测/显示分辨率（单通道，占屏幕左上角）
 GRAB_X, GRAB_Y = 160, 200  # 机械爪基准点（原始 320 系标定值，画面偏下）
 
@@ -89,6 +85,7 @@ import image, os
 
 sensor = None
 uart = None
+raw_blobs = {"R": 0, "G": 0, "B": 0}   # 诊断：每色 find_blobs 原始命中数（未过圆形度）
 os.exitpoint(os.EXITPOINT_ENABLE)
 
 
@@ -140,29 +137,16 @@ def init():
 
 
 def find_color(img, key):
-    """按 LAB 阈值找最大色块（圆形物块），返回 (cx, cy, w, h, blob) 或 None
-    ★ 来自 app.py 实拍验证（2026-11-25）三处修正：
-      1) margin 20→6：环带虚弧闭运算会焊成大 blob 误报块（实测 area 虚高 3.8 倍）；
-         margin=6 只焊高光裂缝，不焊虚线缺口
-      2) 中心命中判据：blob 中心 16x16 窗内同色像素 >= BLOCK_CORE_AREA 才算实心块，
-         空心环带中心命中≈0（实测实心块≈400，环带≈0）
-      3) 圆形度放宽 0.7~1.6（侧视圆柱扁宽）"""
+    """按 LAB 阈值找最大色块（圆形物块），返回 (cx, cy, w, h, blob) 或 None。
+    ★2026-12-01 修复：原移植版加了"中心 16x16 窗内同色像素>=300"判据，
+      但 16x16=256 像素，阈值 300 永远不可能满足 → 所有 blob 被过滤 → blobs=0。
+      恢复原始简单判据（面积+圆形度），仅保留 margin=6 防环带虚弧误焊。"""
     blobs = img.find_blobs(LAB_TH[key], area_threshold=AREA_MIN, merge=True, margin=6)
+    raw_blobs[key] = len(blobs)   # 诊断：阈值命中数（若这里就=0 → LAB 阈值/曝光问题）
     best = None
     for b in blobs:
         ar = b.w() / max(b.h(), 1)
-        if not (0.7 <= ar <= 1.6):
-            continue
-        x0 = max(b.cx() - BLOCK_CORE_ROI_HALF, 0)
-        y0 = max(b.cy() - BLOCK_CORE_ROI_HALF, 0)
-        core = img.find_blobs(LAB_TH[key], area_threshold=BLOCK_CORE_AREA,
-                              roi=(x0, y0,
-                                   min(BLOCK_CORE_ROI_HALF * 2, img.width() - x0),
-                                   min(BLOCK_CORE_ROI_HALF * 2, img.height() - y0)),
-                              merge=True)
-        if not core:
-            continue
-        if best is None or b.pixels() > best.pixels():
+        if 0.7 <= ar <= 1.6 and (best is None or b.pixels() > best.pixels()):
             best = b
     if best is None:
         return None
@@ -441,9 +425,10 @@ def main():
             log("SLOW frame %dms fps=%.1f" % (cost, clock.fps()))
         if time.ticks_diff(now, last_log) >= LOG_MS:
             log("fps=%.1f state=%d order=%s dx=%d dy=%d aligned=%d "
-                "blobs=%d slots=%s cost=%dms"
+                "blobs=%d slots=%s raw=R%d/G%d/B%d cost=%dms"
                 % (clock.fps(), state, order, dx, dy, 1 if aligned else 0,
-                   len(slots), ",".join(sorted(slots.keys())), cost))
+                   len(slots), ",".join(sorted(slots.keys())),
+                   raw_blobs["R"], raw_blobs["G"], raw_blobs["B"], cost))
             last_log = now
 
 
