@@ -31,7 +31,7 @@ F_PX          = 260.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=a
                          # 标定：把物块摆在已知横向偏移 L(cm) 处、相机高 H(cm)，
                          # 理论偏角=degrees(atan(L/H))，反推 F_PX=dx/tan(角)
 ALIGN_TOL_DEG = 3.0     # 水平偏角容差（度）：|deg|<=此值算对准
-DY_TOL_PX     = 15      # 纵向容差(px)：|dy|<=此值算对准（前后位置）
+DY_TOL_PX     = 8       # 纵向容差(px)：与 F407 的 BLOCK_DY_DEADZONE=8 对齐，避免提前报对准让龙门架停在中途
 ALIGN_HOLD_N  = 3       # 对准条件连续 N 帧成立才置 aligned=1（防边界抖动）
 SEND_MS       = 20      # 流式上报节流(ms)
 
