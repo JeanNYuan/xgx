@@ -86,6 +86,11 @@ void RobotCan_Poll(void)
                 case ROBOT_DM_DISABLE: accepted = Dm4310_Disable(); break;
                 case ROBOT_CHASSIS_VELOCITY:
                 {
+#if defined(ZDT42_VISION_TARGET) && BLOCK_ONLY_TEST
+                    /* 独立调试：K230 可能没上电，物块视觉会每帧 Chassis_Stop()
+                       把上位机的手动速度覆盖掉。收到速度命令先退出物块视觉。 */
+                    BlockVision_SetEnabled(false);
+#endif
                     ChassisVelocity velocity = {robot_can.chassis_vx, robot_can.chassis_vy,
                                                 robot_can.chassis_omega};
                     if (isfinite(velocity.vx) && isfinite(velocity.vy) && isfinite(velocity.omega) &&
@@ -100,6 +105,9 @@ void RobotCan_Poll(void)
                     break;
                 }
                 case ROBOT_MANUAL_MODE:
+#if defined(ZDT42_VISION_TARGET) && BLOCK_ONLY_TEST
+                    BlockVision_SetEnabled(false);   /* 退出物块视觉，避免每帧停车冲突 */
+#endif
                     robot_can.vision_enabled = 0U;
                     manual_chassis = false;
                     Chassis_Stop();
