@@ -13,7 +13,7 @@
 #define STREAM_TIMEOUT_MS 400U   /* 放宽到 400ms：单帧抖动不再误判断流，车保持上一帧速度继续走 */
 #define STALL_STOP_MS    2000U   /* 连续 2s 无有效帧才真停车，避免失控 */
 #define RUN_RETRY_MS 500U
-#define LINE_SPEED_MM_S 120.0f   /* 前进速度 120 mm/s（加了龙门架后 240 会飞出去，降速） */
+#define LINE_SPEED_MM_S 180.0f   /* 前进速度 180 mm/s（120稳、240飞，取中间值） */
 
 /* Normalize the pixel error to +/-1. The output is yaw rate in rad/s. */
 #define ERROR_PX_NORM      320.0f
@@ -25,8 +25,8 @@
 #define OMEGA_FILTER_S     0.037f     /* Gives alpha about 0.35 at 20 ms. */
 
 /* ---- 动态减速：大偏差降速，给控制器更多反应时间（开源共识） ----
-   偏差小全速 120，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
-#define TURN_MIN_SPEED    70.0f     /* 满舵时的最低速度 mm/s（120 的一半） */
+   偏差小全速 180，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
+#define TURN_MIN_SPEED    90.0f     /* 满舵时的最低速度 mm/s（180 的一半） */
 #define TURN_SPEED_START  300       /* steer 超过此值开始减速 */
 
 volatile LineFollowStatus line_follow;
