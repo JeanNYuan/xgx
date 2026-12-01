@@ -11,8 +11,9 @@
 #     dx,dy   = 目标色块相对爪基准点的像素偏差
 #     deg_x100 = 水平偏角×100（atan(dx/F_PX)，正=物块在画面右侧）
 #     aligned = 1=已对准（可下放爪夹） 0=未对准
-#     state   = 0 识别成功 / 9 未识别满 3 块
-#   接收指令：$SLOT,<0/1/2>\n  切换抓取目标工位（左/中/右）
+#     state   = 0 找到目标物块 / 8 画面无目标（★2026-12-01 起不再要求三块齐全）
+#   目标选择：画面只有一个物块就直接对准；多个则对准最靠右的那个（不再按工位归属）
+#   接收指令：$SLOT,<0/1/2>\n  旧工位指令（默认抓取模式不再使用，保留兼容）
 # =============================================================
 
 # ---- 用户可调参数 ----
@@ -21,13 +22,14 @@ GRAB_SLOT    = 1        # 抓取目标工位：0=左 1=中 2=右（仅 TARGET_CO
 RING_MODE    = False    # 放料圆环模式（$MODE,RING 进入 / $MODE,BLOCK 退出）
 TARGET_COLOR = None     # 颜色目标模式："R"/"G"/"B"=按颜色锁定（电控 $TARGET,<色> 下发，
                         # 从右往左逐个抓时用它，块不在家/残缺/出画都跟得住）；None=按工位（可被 $SLOT 指令切换）
-SLOT_X       = [85, 160, 235]   # 三个工位中心 x（标定后填入实际值）
-SLOT_TOL     = 40       # 色块质心距工位中心的最大距离
-AREA_MIN     = 2500     # 最小色块面积(px^2)（320x240 下 44x40 块≈1800，留余量按实调）
+SLOT_X       = [170, 320, 470]  # 三个工位中心 x（640x480，app.py 实拍验证值 ×2）
+SLOT_TOL     = 80       # 色块质心距工位中心的最大距离（640x480，原 40×2）
+AREA_MIN     = 10000    # 最小色块面积(px^2)（640x480，原 2500×4）
 STABLE_N     = 3        # 色序稳定 N 帧才上报（对位偏差不受此限制，连续发）
 
 # ---- 对位参数（★上车标定）----
-F_PX          = 260.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=atan(dx/F_PX)。
+F_PX          = 520.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=atan(dx/F_PX)。
+                         # 同视场角下 640x480 相对 320x240 像素坐标翻倍，故 260×2=520。
                          # 标定：把物块摆在已知横向偏移 L(cm) 处、相机高 H(cm)，
                          # 理论偏角=degrees(atan(L/H))，反推 F_PX=dx/tan(角)
 ALIGN_TOL_DEG = 3.0     # 水平偏角容差（度）：|deg|<=此值算对准
@@ -42,21 +44,28 @@ SEND_MS       = 20      # 流式上报节流(ms)
 RING_ALIGN_TOL_DEG = 2.0
 RING_DY_TOL_PX     = 10
 RING_HOLD_N        = 4
-RING_AREA_MIN      = 300    # 环带合并后面积下限
-RING_MERGE_MARGIN  = 9      # 虚线段合并距离（只焊虚线缺口，别把层间隙填死）
-RING_R_MIN, RING_R_MAX = 18, 50   # 环外接圆半径范围(px)（标定后收紧）
-RING_CORE_AREA     = 80    # 环心 16x16 内同色面积 ≥ 此值 = 已放置
-HELD_BLOCK_XY = (160, 158)  # 爪上拎着物块的画面位置（检测时忽略该区域需在标定时避开）
+RING_AREA_MIN      = 1200   # 环带合并后面积下限（640x480，原 300×4）
+RING_MERGE_MARGIN  = 18     # 虚线段合并距离（原 9×2）
+RING_R_MIN, RING_R_MAX = 36, 100   # 环外接圆半径范围(px)（原 18~50 ×2）
+RING_CORE_AREA     = 320   # 环心 32x32 内同色面积 ≥ 此值 = 已放置（原 80×4）
+HELD_BLOCK_XY = (320, 316)  # 爪上拎着物块的画面位置（640x480，原 160,158 ×2）
 
 # LAB 阈值 (l_lo,l_hi,a_lo,a_hi,b_lo,b_hi) —— CanMV K230 是 LAB 空间
-# ★ 换真机后务必用现场光照重新标定（方法见 README）
+# ★ 2026-11-25 按实拍图重标（来自 app.py，已实拍验证）：
+#   红 a 主判据(阴影红块 a=21)；绿 a 强负(亮绿块 L 高达 73，旧上限 70 卡死)；
+#   蓝 b 主判据(实拍蓝环 a≈0，旧 a>=15 漏检) —— 这就是蓝色放下去认不出的根因。
+# ★ 换真机后仍务必用现场光照复核（方法见 README）
 LAB_TH = {
-    "R": [(20, 70, 20, 60, 5, 45)],       # 红（LAB 两区间合并见 find_color）
-    "G": [(20, 70, -45, -12, 0, 50)],    # 绿（a 强负、b 中性；★现场光照重标）
-    "B": [(20, 70, 15, 60, -50, -15)],
+    "R": [(20, 95, 12, 70, -15, 55)],     # 红
+    "G": [(20, 95, -70, -20, -10, 60)],   # 绿
+    "B": [(20, 95, -20, 45, -70, -15)],   # 蓝（b 强负为主判据，a 放宽）
 }
-W, H = 320, 240
-GRAB_X, GRAB_Y = 160, 200  # 机械爪基准点（画面内标定）
+# 实心块中心命中判据（排除空心环带误报，app.py 实拍验证：实心块≈400、环带≈0）
+# 注意与上面的环心判据 RING_CORE_AREA 区分，这里用独立名字 BLOCK_CORE_AREA
+BLOCK_CORE_ROI_HALF = 16
+BLOCK_CORE_AREA     = 300
+W, H = 640, 480
+GRAB_X, GRAB_Y = 320, 240  # 机械爪基准点=画面正中（640x480）
 
 UART_ID, UART_BAUD = 1, 115200   # ★K230 物块板用 UART1（IO9=TX / IO10=RX）
 
@@ -102,18 +111,53 @@ def init():
 
 
 def find_color(img, key):
-    """按 LAB 阈值找最大色块（圆形物块），返回 (cx, cy, w, h, blob) 或 None"""
-    ths = LAB_TH[key]
-    blobs = img.find_blobs(ths, area_threshold=AREA_MIN, merge=True, margin=20)
+    """按 LAB 阈值找最大色块（圆形物块），返回 (cx, cy, w, h, blob) 或 None
+    ★ 来自 app.py 实拍验证（2026-11-25）三处修正：
+      1) margin 20→6：环带虚弧闭运算会焊成大 blob 误报块（实测 area 虚高 3.8 倍）；
+         margin=6 只焊高光裂缝，不焊虚线缺口
+      2) 中心命中判据：blob 中心 32x32 窗内同色像素 >= BLOCK_CORE_AREA 才算实心块，
+         空心环带中心命中≈0（实测实心块≈400，环带≈0）
+      3) 圆形度放宽 0.7~1.6（侧视圆柱扁宽）"""
+    blobs = img.find_blobs(LAB_TH[key], area_threshold=AREA_MIN, merge=True, margin=6)
     best = None
     for b in blobs:
-        # ★ 圆形度过滤：圆形物块宽高比接近 1（斜视角略扁，放宽到 0.7~1.4）
         ar = b.w() / max(b.h(), 1)
-        if 0.7 <= ar <= 1.4 and (best is None or b.pixels() > best.pixels()):
+        if not (0.7 <= ar <= 1.6):
+            continue
+        x0 = max(b.cx() - BLOCK_CORE_ROI_HALF, 0)
+        y0 = max(b.cy() - BLOCK_CORE_ROI_HALF, 0)
+        core = img.find_blobs(LAB_TH[key], area_threshold=BLOCK_CORE_AREA,
+                              roi=(x0, y0,
+                                   min(BLOCK_CORE_ROI_HALF * 2, img.width() - x0),
+                                   min(BLOCK_CORE_ROI_HALF * 2, img.height() - y0)),
+                              merge=True)
+        if not core:
+            continue
+        if best is None or b.pixels() > best.pixels():
             best = b
     if best is None:
         return None
     return best.cx(), best.cy(), best.w(), best.h(), best
+
+
+def find_rightmost_block(img, exclude_x=None):
+    """★物块优先选取：画面里只出现一个就直接对准；出现多个则对准最靠右的那个。
+    三色都找（R/G/B 顺序随机），谁的 cx 最大取谁。
+    exclude_x: 已抓取过的物块 x 列表，按 x 邻近排除（可选，逐个抓时用）。
+    返回 (cx, cy, color, blob) 或 None"""
+    if exclude_x is None:
+        exclude_x = []
+    best = None
+    for key in "RGB":
+        r = find_color(img, key)
+        if r is None:
+            continue
+        cx, cy, w, h, blob = r
+        if any(abs(cx - tx) < 60 for tx in exclude_x):
+            continue
+        if best is None or cx > best[0]:
+            best = (cx, cy, key, blob)
+    return best
 
 
 def detect(img):
@@ -135,7 +179,7 @@ def detect(img):
 
 def find_rings(img, key):
     """按颜色检测虚线多层圆环（彩环版）：环颜色 = LAB_TH[key]。
-    已放置判定：环心 16x16 内有同色实心块（area≥RING_CORE_AREA）→ 剔除。
+    已放置判定：环心 32x32 内有同色实心块（area≥RING_CORE_AREA）→ 剔除。
     返回按 x 排序的未放置环 [(cx, cy, r_est)]（bbox 中心，抗局部缺损）。"""
     blobs = img.find_blobs(LAB_TH[key], area_threshold=RING_AREA_MIN,
                            merge=True, margin=RING_MERGE_MARGIN)
@@ -149,7 +193,7 @@ def find_rings(img, key):
             continue
         cx, cy = b.x() + b.w() // 2, b.y() + b.h() // 2
         core = img.find_blobs(LAB_TH[key], area_threshold=RING_CORE_AREA,
-                              roi=(max(cx - 8, 0), max(cy - 8, 0), 16, 16),
+                              roi=(max(cx - 16, 0), max(cy - 16, 0), 32, 32),
                               merge=True)
         if core:                     # 环心有同色实心块 = 已放置
             continue
@@ -158,20 +202,21 @@ def find_rings(img, key):
     return rings
 
 
-def draw_debug(img, slots, order, dx, dy, deg, aligned):
-    for i, sx in enumerate(SLOT_X):
-        img.draw_line(sx, 40, sx, 200, color=(0, 255, 255), thickness=1)
+def draw_debug(img, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
+    for sx in SLOT_X:
+        img.draw_line(sx, 80, sx, 400, color=(0, 255, 255), thickness=1)
     for i, (key, cx, cy, blob) in slots.items():
         img.draw_rectangle(blob.rect(), color=(0, 255, 0), thickness=2)
-        img.draw_string(blob.x(), blob.y() - 14, key, color=(255, 255, 255), scale=1.5)
-        if i == GRAB_SLOT:
-            img.draw_rectangle(blob.rect(), color=(255, 0, 255), thickness=2)
-    img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=12, thickness=2)
-    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=1.5)
-    img.draw_string(4, 26, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
-                    color=(255, 0, 0), scale=1.5)
+        img.draw_string(blob.x(), blob.y() - 20, key, color=(255, 255, 255), scale=2)
+    if target_blob is not None:
+        img.draw_rectangle(target_blob.rect(), color=(255, 0, 255), thickness=3)
+    img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=14, thickness=2)
+    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=2)
+    img.draw_string(4, 32, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
+                    color=(255, 0, 0), scale=2)
+    img.draw_string(4, 60, "FPS:%.1f" % fps, color=(200, 200, 200), scale=2)
     if aligned:
-        img.draw_string(4, 48, "ALIGNED - GRAB!", color=(0, 255, 0), scale=2)
+        img.draw_string(4, 88, "ALIGNED - GRAB!", color=(0, 255, 0), scale=3)
 
 
 def send(order, dx, dy, deg, aligned, state):
@@ -237,7 +282,8 @@ def main():
         order, slots = detect(img)
         dx = dy = 0
         deg = 0.0
-        state = 0 if "?" not in order else 9
+        state = 8   # 默认 8=没找到目标；找到即置 0（★不再要求三个工位全识别）
+        target_blob = None
         on_target = False
         if RING_MODE:
             # 放料模式：按 $TARGET 颜色找对应彩环（红块放红环，颜色即身份）
@@ -253,6 +299,7 @@ def main():
                 deg = math.degrees(math.atan(dx / F_PX))
                 on_target = (abs(deg) <= RING_ALIGN_TOL_DEG
                              and abs(dy) <= RING_DY_TOL_PX)
+                state = 0
         elif TARGET_COLOR:
             # 颜色目标模式：全画面按颜色锁定，不依赖工位位置（残缺/出画边缘也跟得住）
             r = find_color(img, TARGET_COLOR)
@@ -263,11 +310,20 @@ def main():
                 dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
                 deg = math.degrees(math.atan(dx / F_PX))
                 on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
-        elif GRAB_SLOT in slots:
-            _, cx, cy, _ = slots[GRAB_SLOT]
-            dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
-            deg = math.degrees(math.atan(dx / F_PX))
-            on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
+                state = 0
+        else:
+            # ★默认抓取模式：画面只有一个物块就直接对准它；多个则对准最靠右的那个。
+            #   不再按工位归属、也不要求三块齐全——单块偏画面任意位置都会锁定。
+            r = find_rightmost_block(img)
+            if r is None:
+                state = 8   # 8 = 画面没有可识别物块
+            else:
+                cx, cy, key, blob = r
+                dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
+                deg = math.degrees(math.atan(dx / F_PX))
+                on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
+                state = 0
+                target_blob = blob
 
         # ---- 对位判定：连续 N 帧满足才置位，失准即复位并重新武装 GRAB_OK ----
         hold_n = RING_HOLD_N if RING_MODE else ALIGN_HOLD_N
@@ -303,7 +359,9 @@ def main():
             last_send = now
 
         if DEBUG_MODE:
-            draw_debug(img, slots, order, dx, dy, deg, aligned)
+            # ★640x480 图像直接整屏显示，不再只占左上角 1/4
+            draw_debug(img, slots, order, dx, dy, deg, aligned,
+                       target_blob, clock.fps())
             Display.show_image(img)
         print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
               % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
