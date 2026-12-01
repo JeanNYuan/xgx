@@ -77,7 +77,11 @@ static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
 
 static ChassisVelocity target;
 static int32_t wheel_rpm[WHEEL_COUNT];
-static float ramped_linear[WHEEL_COUNT];
+/* 缓启动只作用于平移(vx/vy)；旋转 omega 立即到位，不进斜坡。
+   轮速层不再 ramp——否则 120mm/s^2 会把 omega 的变化拖到数秒，
+   车已经偏过去了转向才建立，形成长周期摆动。 */
+static float ramped_vx;
+static float ramped_vy;
 static uint32_t last_ramp_ms;
 static uint8_t dispatch_index;
 static uint32_t last_dispatch_ms;
@@ -186,35 +190,33 @@ static bool MixWheelLinear(const ChassisVelocity *v, float linear[WHEEL_COUNT])
 
 static void SolveWheelRpm(const ChassisVelocity *v)
 {
+    /* Ramp ONLY the translational components; yaw is applied immediately.
+       A wheel-level ramp would slow omega changes by the same 120 mm/s^2
+       limit, so a 1.4 rad/s yaw command took ~2.8 s to build up while the
+       car had already run wide -- the source of the long-period oscillation. */
+    const uint32_t now = HAL_GetTick();
+    uint32_t elapsed = now - last_ramp_ms;
+    last_ramp_ms = now;
+    if (elapsed > 20U) elapsed = 20U;
+    const float step = chassis_motion_config[4] * (float)elapsed * 0.001f;
+
+    const float dvx = v->vx - ramped_vx;
+    ramped_vx += (dvx > step) ? step : ((dvx < -step) ? -step : dvx);
+    const float dvy = v->vy - ramped_vy;
+    ramped_vy += (dvy > step) ? step : ((dvy < -step) ? -step : dvy);
+
+    /* Mix the ramped translation with the UNRAMPED yaw target. */
+    const ChassisVelocity applied = {ramped_vx, ramped_vy, v->omega};
     float linear[WHEEL_COUNT];
-    if (!MixWheelLinear(v, linear))
+    if (!MixWheelLinear(&applied, linear))
     {
         Chassis_Stop();
         return;
     }
 
-    /* Ramp the actual wheel setpoints after vector addition.
-       One interpolation fraction for all wheels preserves the requested mix.
-       Repeated UART heartbeats do not reset the ramp. A long pause must not
-       turn into a large acceleration step when execution resumes. */
-    const uint32_t now = HAL_GetTick();
-    uint32_t elapsed = now - last_ramp_ms;
-    last_ramp_ms = now;
-    if (elapsed > 20U) elapsed = 20U;
-    float delta_peak = 0.0f;
-    for (uint8_t i=0; i<WHEEL_COUNT; ++i)
-    {
-        const float delta = fabsf(linear[i] - ramped_linear[i]);
-        if (delta > delta_peak) delta_peak = delta;
-    }
-    const float step = chassis_motion_config[4] * (float)elapsed * 0.001f;
-    const float fraction = delta_peak > step ? step / delta_peak : 1.0f;
-    for (uint8_t i=0; i<WHEEL_COUNT; ++i)
-        ramped_linear[i] += (linear[i] - ramped_linear[i]) * fraction;
-
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
-        float rpm = ramped_linear[i] * RPM_PER_MM_S;
+        float rpm = linear[i] * RPM_PER_MM_S;
         rpm *= (float)motor_sign[WHEEL_ADDRESS[i] - 1U];
         wheel_rpm[i] = RpmToCommand(rpm);
     }
@@ -274,7 +276,8 @@ void Chassis_Init(void)
     target.vx = 0.0f;
     target.vy = 0.0f;
     target.omega = 0.0f;
-    memset(ramped_linear, 0, sizeof(ramped_linear));
+    ramped_vx = 0.0f;
+    ramped_vy = 0.0f;
     last_ramp_ms = HAL_GetTick();
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
@@ -324,7 +327,8 @@ void Chassis_Stop(void)
     target.vx = 0.0f;
     target.vy = 0.0f;
     target.omega = 0.0f;
-    memset(ramped_linear, 0, sizeof(ramped_linear));
+    ramped_vx = 0.0f;
+    ramped_vy = 0.0f;
     last_ramp_ms = HAL_GetTick();
     /* 立即清轮速指令：光清 target 要等下一次 SolveWheelRpm 才生效，
        十字急停时这 20ms 的延迟表现就是"没完全停下"。 */
@@ -541,7 +545,8 @@ void Chassis_Update(void)
     {
         /* Start the ramp only after all four drives are ready; do not build
            up a hidden full-speed demand while a drive is still enabling. */
-        memset(ramped_linear, 0, sizeof(ramped_linear));
+        ramped_vx = 0.0f;
+        ramped_vy = 0.0f;
         memset(wheel_rpm, 0, sizeof(wheel_rpm));
         last_ramp_ms = HAL_GetTick();
         Chassis_Dispatch();
