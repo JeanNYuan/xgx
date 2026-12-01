@@ -21,7 +21,11 @@ void RobotCan_Init(void)
 {
     (void)Dm4310_Init(&hcan2);
 #if defined(ZDT42_VISION_TARGET)
+#if BLOCK_ONLY_TEST
+    robot_can.vision_enabled = 0U;   /* 测试模式：上电不进循线，让出底盘给物块 */
+#else
     robot_can.vision_enabled = 1U;
+#endif
 #endif
 }
 
@@ -102,12 +106,14 @@ void RobotCan_Poll(void)
                     accepted = true;
                     break;
                 case ROBOT_VISION_MODE:
-#if defined(ZDT42_VISION_TARGET)
+#if defined(ZDT42_VISION_TARGET) && !BLOCK_ONLY_TEST
                     manual_chassis = false;
                     Chassis_Stop();
                     LineFollow_Start();
                     robot_can.vision_enabled = 1U;
                     accepted = true;
+#else
+                    /* BLOCK_ONLY_TEST：不启用巡线，继续单独测物块对齐 */
 #endif
                     break;
                 case ROBOT_PID_GAINS:
@@ -128,9 +134,15 @@ void RobotCan_Poll(void)
                     break;
                 case ROBOT_BLOCK_EXIT:
 #if defined(ZDT42_VISION_TARGET)
+#if BLOCK_ONLY_TEST
+                    /* 测试模式：不回巡线，重新武装一次低速接近 */
+                    BlockVision_SetEnabled(false);
+                    BlockVision_SetEnabled(true);
+#else
                     BlockVision_SetEnabled(false);
                     LineFollow_Start();              /* 回巡线 */
                     robot_can.vision_enabled = 1U;
+#endif
                     accepted = true;
 #endif
                     break;

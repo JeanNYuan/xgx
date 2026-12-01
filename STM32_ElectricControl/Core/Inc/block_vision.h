@@ -8,6 +8,13 @@
    画面上下 dy -> 龙门架 6 号轴（前后）相对移动
    aligned=1 -> GRAB_OK 事件，停稳等待抓取。 */
 
+/* ★物块对齐独立测试模式（2026-12-01）：
+   1 = 上电不跑巡线、直接启用物块视觉，以 BLOCK_APPROACH_SPEED_MM_S 前进，
+       直到 $BLOCKS 的 state==0（目标工位识别成功）才切 dx/dy 对位闭环；
+   0 = 原行为：上电巡线，上位机 action 14 才切物块模式。
+   单独测物块对齐时保持 1；测完整流程改回 0。 */
+#define BLOCK_ONLY_TEST 1
+
 typedef struct
 {
     uint8_t order[4];       /* 如 "RGB"，'?'=未识别 */
@@ -20,6 +27,7 @@ typedef struct
     uint32_t bad_frames;
     uint32_t grab_events;   /* GRAB_OK 上升沿次数 */
     uint32_t last_frame_ms;
+    uint8_t phase;          /* 0=接近中 1=对位中 2=已对准停稳 3=接近超时停车 */
 } BlockVisionStatus;
 
 extern volatile BlockVisionStatus block_vision;

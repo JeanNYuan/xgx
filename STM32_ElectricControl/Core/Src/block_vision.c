@@ -8,6 +8,11 @@
 #include <math.h>
 
 /* ---- 可调参数（现场调这里） ---- */
+/* ★上电低速接近（BLOCK_ONLY_TEST=1 时生效） */
+#define BLOCK_APPROACH_SPEED_MM_S 60.0f  /* 上电前进速度 mm/s */
+#define BLOCK_APPROACH_MAX_MS     8000U  /* 超时保护：8s 未识别到物块就停车 */
+#define BLOCK_SEEN_STATE_OK       0U     /* K230 state=0：目标工位识别成功 */
+
 #define BLOCK_FRAME_TIMEOUT_MS 500U   /* 超过此时间无帧 -> 停车保护 */
 #define BLOCK_VX_GAIN        0.8f     /* dx 像素 -> 车速 mm/s：vx = -dx * GAIN (dx<0前进) */
 #define BLOCK_VX_MAX         80.0f    /* 对位车速上限 mm/s（慢速安全） */
@@ -26,6 +31,8 @@ static uint8_t rx_byte;
 static char line_buf[96];
 static uint16_t line_len;
 static bool enabled;
+static bool approaching;
+static uint32_t approach_start_ms;
 static bool grab_latched;
 static uint32_t aligned_cnt;
 static uint32_t last_gantry_ms;
@@ -42,6 +49,8 @@ void BlockVision_Init(UART_HandleTypeDef *uart)
     memset((void *)&block_vision, 0, sizeof(block_vision));
     line_len = 0U;
     enabled = false;
+    approaching = false;
+    approach_start_ms = 0U;
     grab_latched = false;
     aligned_cnt = 0U;
     last_gantry_ms = 0U;
@@ -54,6 +63,9 @@ void BlockVision_SetEnabled(bool on)
     enabled = on;
     grab_latched = false;
     aligned_cnt = 0U;
+    approaching = (on && BLOCK_ONLY_TEST);
+    approach_start_ms = HAL_GetTick();
+    block_vision.phase = approaching ? 0U : 1U;
     if (!on)
     {
         Chassis_Stop();
@@ -130,10 +142,40 @@ void BlockVision_Update(void)
     }
     uint32_t now = HAL_GetTick();
 
+#if !BLOCK_ONLY_TEST
     /* 巡线模式下不接管（分时复用） */
     if (robot_can.vision_enabled)
     {
         return;
+    }
+#endif
+
+    /* ★上电接近：60mm/s 匀速前进，直到 $BLOCKS state=0（识别到目标物块）。
+       识别成功后停一拍，下一帧起由 dx/dy 对位环接管。 */
+    if (approaching)
+    {
+        bool seen = (block_vision.frames > 0U &&
+                     block_vision.state == BLOCK_SEEN_STATE_OK);
+        if (seen)
+        {
+            approaching = false;
+            block_vision.phase = 1U;
+            Chassis_Stop();
+        }
+        else if (now - approach_start_ms > BLOCK_APPROACH_MAX_MS)
+        {
+            /* 保护：相机没认出物块也不能一直往前冲 */
+            approaching = false;
+            block_vision.phase = 3U;
+            Chassis_Stop();
+            return;
+        }
+        else
+        {
+            ChassisVelocity approach = {BLOCK_APPROACH_SPEED_MM_S, 0.0f, 0.0f};
+            Chassis_SetVelocity(&approach);
+            return;
+        }
     }
 
     /* 帧超时保护：停车 */
@@ -150,6 +192,7 @@ void BlockVision_Update(void)
         if (aligned_cnt >= BLOCK_ALIGNED_HOLD && !grab_latched)
         {
             grab_latched = true;
+            block_vision.phase = 2U;
             ++block_vision.grab_events;
             Chassis_Stop();
         }
