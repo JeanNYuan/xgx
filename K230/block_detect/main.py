@@ -56,7 +56,7 @@ LAB_TH = {
     "B": [(20, 70, 15, 60, -50, -15)],
 }
 W, H = 320, 240
-GRAB_X, GRAB_Y = 160, 200  # 机械爪基准点（画面内标定）
+GRAB_X, GRAB_Y = 160, 120  # 机械爪基准点：移到画面正中（原 200 偏下）
 
 UART_ID, UART_BAUD = 1, 115200   # ★K230 物块板用 UART1（IO9=TX / IO10=RX）
 
@@ -288,6 +288,9 @@ def main():
                 dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
                 deg = math.degrees(math.atan(dx / F_PX))
                 on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
+
+        # ★ 6号电机（龙门架上下）实际转向与协议 dy 约定相反：K230 侧统一取反后再判定/上报
+        dy = -dy
 
         # ---- 对位判定：连续 N 帧满足才置位，失准即复位并重新武装 GRAB_OK ----
         hold_n = RING_HOLD_N if RING_MODE else ALIGN_HOLD_N
