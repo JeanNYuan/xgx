@@ -13,8 +13,8 @@
 #     aligned = 1=已对准（可下放爪夹） 0=未对准
 #     state   = 0 找到目标物块 / 8 画面无目标（★2026-12-01 起不再要求三块齐全）
 #   目标选择：画面只有一个物块就直接对准；多个则对准最靠右的那个（不再按工位归属）
-#   ★显示/计算分离：sensor 通道0=640x480 整屏显示，通道1=320x240 硬件缩放做检测，
-#     检测参数保持 320 系（F407 的 dx/dy 增益也是按 320 系标定，避免超调摇摆）。
+#   ★单通道 320x240（2026-12-01 最终版）：采集/检测/显示都用 320x240，
+#     不追求全屏（画面占屏幕左上角），帧率优先。dx/dy 与 F407 增益同为 320 系。
 #   接收指令：$SLOT,<0/1/2>\n  旧工位指令（默认抓取模式不再使用，保留兼容）
 # =============================================================
 
@@ -24,9 +24,8 @@ GRAB_SLOT    = 1        # 抓取目标工位：0=左 1=中 2=右（仅 TARGET_CO
 RING_MODE    = False    # 放料圆环模式（$MODE,RING 进入 / $MODE,BLOCK 退出）
 TARGET_COLOR = None     # 颜色目标模式："R"/"G"/"B"=按颜色锁定（电控 $TARGET,<色> 下发，
                         # 从右往左逐个抓时用它，块不在家/残缺/出画都跟得住）；None=按工位（可被 $SLOT 指令切换）
-# ★2026-12-01 二次优化：显示走通道0 640x480 全屏，检测走通道1 320x240（硬件下采样）。
-#   下列检测参数全部按【320x240 计算坐标系】标定，与 F407 的 dx/dy 增益同量纲；
-#   上一版直接把 320 系 dx/dy 翻倍到 640 系，导致车速/龙门架脉冲翻倍、来回超调摇摆。
+# ★2026-12-01 回到单通道 320x240：采集=检测=显示都是 320x240，帧率优先。
+#   参数全部按 320 系标定，与 F407 的 dx/dy 增益同量纲（无需改 F407 固件）。
 SLOT_X       = [85, 160, 235]  # 三个工位中心 x（320x240，app.py 实拍值）
 SLOT_TOL     = 40       # 色块质心距工位中心的最大距离（320x240）
 AREA_MIN     = 2500     # 最小色块面积(px^2)（320x240）
@@ -38,7 +37,7 @@ F_PX          = 260.0   # 焦距(px)：物块横向偏移 dx 像素 → 偏角=a
                          # 标定：把物块摆在已知横向偏移 L(cm) 处、相机高 H(cm)，
                          # 理论偏角=degrees(atan(L/H))，反推 F_PX=dx/tan(角)
 ALIGN_TOL_DEG = 3.0     # 水平偏角容差（度）：|deg|<=此值算对准
-DY_TOL_PX     = 8       # 纵向容差(px)，320 系（原 640 系 15÷2）
+DY_TOL_PX     = 15      # 纵向容差(px)，320 系原始值
 ALIGN_HOLD_N  = 3       # 对准条件连续 N 帧成立才置 aligned=1（防边界抖动）
 SEND_MS       = 20      # 流式上报节流(ms)
 PRINT_MS      = 500     # 控制台打印节流(ms)：逐帧 print 在低帧率下额外拖慢
@@ -54,7 +53,7 @@ FRAME_WARN_MS = 300     # 单帧耗时超过此值记 slow-frame 告警
 # 蓝环放蓝块——颜色即身份，电控用 $TARGET,<R/Y/B> 指定当前要放的环。
 # 已放的环（环心叠了同色实心块）自动剔除。放置容差比抓取紧：
 RING_ALIGN_TOL_DEG = 2.0
-RING_DY_TOL_PX     = 5
+RING_DY_TOL_PX     = 10
 RING_HOLD_N        = 4
 RING_AREA_MIN      = 300    # 环带合并后面积下限（320x240）
 RING_MERGE_MARGIN  = 9      # 虚线段合并距离（320x240）
@@ -76,9 +75,8 @@ LAB_TH = {
 # 注意与上面的环心判据 RING_CORE_AREA 区分，这里用独立名字 BLOCK_CORE_AREA
 BLOCK_CORE_ROI_HALF = 8    # 320 系 16x16 窗（app.py 实拍验证值）
 BLOCK_CORE_AREA     = 300  # 中心命中面积阈值仍是 320 系实拍值（实心块≈400）
-W, H = 640, 480       # 显示分辨率（通道0，全屏）
-CW, CH = 320, 240     # 检测分辨率（通道1，硬件下采样，几乎不占 CPU）
-GRAB_X, GRAB_Y = 160, 120  # 机械爪基准点（320 系，等效 640 系的 320,240）
+W, H = 320, 240       # 采集/检测/显示分辨率（单通道，占屏幕左上角）
+GRAB_X, GRAB_Y = 160, 200  # 机械爪基准点（原始 320 系标定值，画面偏下）
 
 UART_ID, UART_BAUD = 1, 115200   # ★K230 物块板用 UART1（IO9=TX / IO10=RX）
 
@@ -91,7 +89,6 @@ import image, os
 
 sensor = None
 uart = None
-USE_DUAL_CHN = True   # 双通道可用；init 里配不起来会自动改 False，走 mean_pooled 降级
 os.exitpoint(os.EXITPOINT_ENABLE)
 
 
@@ -108,7 +105,7 @@ def log(msg):
 
 def init():
     global sensor, uart
-    log("BOOT: init start, W/H=%dx%d CW/CH=%dx%d" % (W, H, CW, CH))
+    log("BOOT: init start, single-channel %dx%d" % (W, H))
     fpioa = FPIOA()
     fpioa.set_function(9, FPIOA.UART1_TXD)   # ★UART1 TX → IO9
     fpioa.set_function(10, FPIOA.UART1_RXD)  # ★UART1 RX → IO10
@@ -117,21 +114,10 @@ def init():
     sensor = Sensor(width=W, height=H)
     sensor.reset()
     log("BOOT: sensor.reset ok")
-    # ★双通道：通道0 给屏幕（640x480 全屏），通道1 给算法（320x240 硬件缩放）。
-    #   两个通道由 ISP 同时输出，尺寸小的一路不吃 CPU —— 这是提帧率的关键。
+    # ★单通道 320x240：采集=检测=显示同一路，最简单最稳，帧率优先。
     sensor.set_framesize(width=W, height=H, chn=CAM_CHN_ID_0)
     sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
     log("BOOT: chn0 %dx%d RGB565 ok" % (W, H))
-    try:
-        sensor.set_framesize(width=CW, height=CH, chn=CAM_CHN_ID_1)
-        sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_1)
-        log("BOOT: chn1 %dx%d RGB565 ok" % (CW, CH))
-    except Exception as e:
-        # ★兼容降级：通道1 配不起来 → 仍用通道0 出图，检测时用 mean_pooled(2,2)
-        #   软件降采样到 320x240（检测参数保持 320 系不变）。
-        log("BOOT: chn1 FAILED %r -> fallback mean_pooled on chn0" % (e,))
-        global USE_DUAL_CHN
-        USE_DUAL_CHN = False
     # ★固件兼容：部分 K230 固件的 Sensor 没有这些手动设置方法，缺则跳过用默认。
     try:
         sensor.set_auto_exposure(False, exposure_us=20000)  # 固定曝光
@@ -146,6 +132,7 @@ def init():
     except Exception as e:
         log("BOOT: no set_auto_wb (%r), use default" % (e,))
     if DEBUG_MODE:
+        # 物理屏 640x480，喂 320x240 图 → 占左上角 1/4（用户接受，帧率优先）
         Display.init(Display.ST7701, width=640, height=480, to_ide=True)
     MediaManager.init()
     sensor.run()
@@ -265,31 +252,22 @@ def find_rings(img, key):
     return rings
 
 
-def draw_debug(img_show, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
-    """把 320x240 检测结果画到 640x480 显示图上（所有坐标 ×2）。"""
-    s = W // CW
-
-    def rect2(blob):
-        x, y, w, h = blob.rect()
-        return (x * s, y * s, w * s, h * s)
-
+def draw_debug(img, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
+    """320x240 原图直接画调试框，无缩放。"""
     for sx in SLOT_X:
-        img_show.draw_line(sx * s, 40 * s, sx * s, 200 * s,
-                           color=(0, 255, 255), thickness=1)
+        img.draw_line(sx, 40, sx, 200, color=(0, 255, 255), thickness=1)
     for i, (key, cx, cy, blob) in slots.items():
-        img_show.draw_rectangle(rect2(blob), color=(0, 255, 0), thickness=2)
-        img_show.draw_string(blob.x() * s, blob.y() * s - 20, key,
-                             color=(255, 255, 255), scale=2)
+        img.draw_rectangle(blob.rect(), color=(0, 255, 0), thickness=2)
+        img.draw_string(blob.x(), blob.y() - 14, key, color=(255, 255, 255), scale=1.5)
     if target_blob is not None:
-        img_show.draw_rectangle(rect2(target_blob), color=(255, 0, 255), thickness=3)
-    img_show.draw_cross(GRAB_X * s, GRAB_Y * s, color=(255, 0, 0), size=14, thickness=2)
-    img_show.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=2)
-    img_show.draw_string(4, 32, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
-                         color=(255, 0, 0), scale=2)
-    img_show.draw_string(4, 60, "FPS:%.1f (320x240 calc)" % fps,
-                         color=(200, 200, 200), scale=2)
+        img.draw_rectangle(target_blob.rect(), color=(255, 0, 255), thickness=2)
+    img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=12, thickness=2)
+    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=1.5)
+    img.draw_string(4, 26, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
+                    color=(255, 0, 0), scale=1.5)
+    img.draw_string(4, 48, "FPS:%.1f" % fps, color=(200, 200, 200), scale=1.5)
     if aligned:
-        img_show.draw_string(4, 88, "ALIGNED - GRAB!", color=(0, 255, 0), scale=3)
+        img.draw_string(4, 70, "ALIGNED - GRAB!", color=(0, 255, 0), scale=2)
 
 
 def send(order, dx, dy, deg, aligned, state):
@@ -349,25 +327,20 @@ def main():
     last_print = 0
     last_log = 0
     clock = time.clock()
-    log("LOOP: start, dual=%s debug=%s" % (USE_DUAL_CHN, DEBUG_MODE))
+    log("LOOP: start, single-channel %dx%d debug=%s" % (W, H, DEBUG_MODE))
     while True:
         os.exitpoint()
         clock.tick()
         handle_rx()
-        # ★通道0 只负责 640x480 全屏显示；通道1（硬件缩放到 320x240）才是检测输入
+        # ★单通道 320x240：同一张图既检测又显示
         #   ★超时保护：snapshot 偶发返回 None/卡住时记日志并跳过本帧，不让主循环死等
         t_frame = time.ticks_ms()
         try:
-            img_show = sensor.snapshot(chn=CAM_CHN_ID_0) if DEBUG_MODE else None
-            if USE_DUAL_CHN:
-                img = sensor.snapshot(chn=CAM_CHN_ID_1)
-                if img is None:
-                    log("WARN: chn1 snapshot None @%d, skip frame" % t_frame)
-                    time.sleep_ms(10)
-                    continue
-            else:
-                # 降级：只有 chn0，软件 2x2 池化到 320x240（检测参数不变）
-                img = img_show.mean_pooled(2, 2) if img_show is not None else None
+            img = sensor.snapshot(chn=CAM_CHN_ID_0)
+            if img is None:
+                log("WARN: snapshot None @%d, skip frame" % t_frame)
+                time.sleep_ms(10)
+                continue
         except Exception as e:
             log("ERROR: snapshot failed %r @%d, skip frame" % (e, t_frame))
             time.sleep_ms(20)
@@ -453,10 +426,10 @@ def main():
             last_send = now
 
         if DEBUG_MODE:
-            # ★通道0 原图 640x480 整屏显示；检测结果（320 系）按 ×2 画上去
-            draw_debug(img_show, slots, order, dx, dy, deg, aligned,
+            # ★320x240 原图直接显示（占屏幕左上角 1/4）
+            draw_debug(img, slots, order, dx, dy, deg, aligned,
                        target_blob, clock.fps())
-            Display.show_image(img_show)
+            Display.show_image(img)
         if time.ticks_diff(now, last_print) >= PRINT_MS:
             print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
                   % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
@@ -467,10 +440,9 @@ def main():
         if cost > FRAME_WARN_MS:
             log("SLOW frame %dms fps=%.1f" % (cost, clock.fps()))
         if time.ticks_diff(now, last_log) >= LOG_MS:
-            log("fps=%.1f ch=%s state=%d order=%s dx=%d dy=%d aligned=%d "
+            log("fps=%.1f state=%d order=%s dx=%d dy=%d aligned=%d "
                 "blobs=%d slots=%s cost=%dms"
-                % (clock.fps(), "dual" if USE_DUAL_CHN else "pool", state, order,
-                   dx, dy, 1 if aligned else 0,
+                % (clock.fps(), state, order, dx, dy, 1 if aligned else 0,
                    len(slots), ",".join(sorted(slots.keys())), cost))
             last_log = now
 
