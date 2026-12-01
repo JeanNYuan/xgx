@@ -33,6 +33,9 @@ typedef struct
     uint32_t pid_updates;   /* Accepted samples used for tracking. */
     float kp, ki, kd;
     uint32_t pid_dt_ms;     /* Interval used by PID, zero for the first sample. */
+    /* Last accepted vision twist before the chassis wheel acceleration ramp. */
+    float target_vx_mm_s, target_vy_mm_s, target_omega_rad_s;
+    uint32_t command_errors;
 } LineFollowStatus;
 
 extern volatile LineFollowStatus line_follow;

@@ -1,5 +1,5 @@
 @echo off
-set "XGX_PAGE=%~dp0底盘调试.html"
+set "XGX_PAGE=%~dp0index.html"
 if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
   start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" "%XGX_PAGE%"
   exit /b

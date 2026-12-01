@@ -240,8 +240,10 @@ void BlockVision_Update(void)
         int32_t pulses = (int32_t)block_vision.dy * BLOCK_GANTRY_GAIN;
         if (pulses > BLOCK_GANTRY_MAX) pulses = BLOCK_GANTRY_MAX;
         if (pulses < -BLOCK_GANTRY_MAX) pulses = -BLOCK_GANTRY_MAX;
-        /* dy>0(物体在画面下方) -> 龙门架往回移；符号可现场翻 */
-        if (Zdt42_Request(ZDT42_MOVE_RELATIVE, 6U, (int32_t)BLOCK_GANTRY_RPM,
+        /* dy>0(物体在画面下方) -> 龙门架往回移；符号可现场翻。
+           用 0x00 增量点动（相对上次目标）：实测 0x02「相对当前位置」在 5/6 号
+           驱动上不按预期移动，0x00 已验证可用。 */
+        if (Zdt42_Request(ZDT42_MOVE_INCREMENT, 6U, (int32_t)BLOCK_GANTRY_RPM,
                           pulses, 100U))
         {
             last_gantry_ms = now;

@@ -361,10 +361,11 @@ static Zdt42Result Submit(Zdt42Action action, uint32_t now)
         case ZDT42_SPEED:
         case ZDT42_MOVE_RELATIVE:
         case ZDT42_MOVE_ABSOLUTE:
+        case ZDT42_MOVE_INCREMENT:
         {
-            bool position = action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE;
+            bool position = action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE || action == ZDT42_MOVE_INCREMENT;
             if (speed < -ZDT42_MAX_SPEED_UNITS || speed > ZDT42_MAX_SPEED_UNITS ||
-                acceleration > 255U || (position && (speed <= 0 || (action == ZDT42_MOVE_RELATIVE && pulses == 0))))
+                acceleration > 255U || (position && (speed <= 0 || (action != ZDT42_MOVE_ABSOLUTE && pulses == 0))))
             {
                 return ZDT42_RESULT_BAD_ARGUMENT;
             }
@@ -390,7 +391,10 @@ static Zdt42Result Submit(Zdt42Action action, uint32_t now)
                 payload[5] = (uint8_t)(steps >> 16);
                 payload[6] = (uint8_t)(steps >> 8);
                 payload[7] = (uint8_t)steps;
-                payload[8] = (action == ZDT42_MOVE_ABSOLUTE) ? 1U : 2U;
+                /* Keep all three semantics explicit. Older Emm drivers use
+                   mode 0/1 only; mode 2 can be interpreted as absolute there. */
+                payload[8] = action == ZDT42_MOVE_INCREMENT ? 0U :
+                             action == ZDT42_MOVE_ABSOLUTE ? 1U : 2U;
                 code = ZDT42_SET_POSITION;
                 size = 11U;
             }
@@ -407,14 +411,14 @@ bool Zdt42_Request(Zdt42Action action, uint8_t address, int32_t speed_units,
                    int32_t relative_pulses, uint8_t acceleration)
 {
     if (ZDT42_QUERY_TX_ONLY != 0 || disable_latched || zdt42_bus.start_step != 4U ||
-        action < ZDT42_ENABLE || action > ZDT42_MOVE_ABSOLUTE ||
+        action < ZDT42_ENABLE || action > ZDT42_MOVE_INCREMENT ||
         address < 1U || address > ZDT42_MOTOR_COUNT ||
         speed_units < -ZDT42_MAX_SPEED_UNITS || speed_units > ZDT42_MAX_SPEED_UNITS)
     {
         return false;
     }
-    if ((action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE) &&
-        (speed_units <= 0 || (action == ZDT42_MOVE_RELATIVE && relative_pulses == 0)))
+    if ((action == ZDT42_MOVE_RELATIVE || action == ZDT42_MOVE_ABSOLUTE || action == ZDT42_MOVE_INCREMENT) &&
+        (speed_units <= 0 || (action != ZDT42_MOVE_ABSOLUTE && relative_pulses == 0)))
     {
         return false;
     }

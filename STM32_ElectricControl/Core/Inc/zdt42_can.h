@@ -27,7 +27,8 @@ typedef enum
     ZDT42_SPEED = 3,
     ZDT42_MOVE_RELATIVE = 4,
     ZDT42_STOP = 5,
-    ZDT42_MOVE_ABSOLUTE = 6
+    ZDT42_MOVE_ABSOLUTE = 6,
+    ZDT42_MOVE_INCREMENT = 7 /* Relative to previous target: protocol mode 0. */
 } Zdt42Action;
 
 typedef enum

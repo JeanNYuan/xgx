@@ -3,6 +3,7 @@
 #include "zdt42_can.h"
 #include "dm4310.h"
 #include "usart.h"
+#include "chassis.h"
 #include <string.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
@@ -30,6 +31,7 @@ static volatile uint8_t tx_head, tx_tail;
 static volatile bool tx_busy;
 static uint32_t tx_started_ms;
 static uint32_t last_telemetry;
+static uint32_t last_config_ms;
 static bool awaiting;
 static uint32_t waiting_sequence, waiting_count;
 static uint8_t waiting_action;
@@ -75,7 +77,7 @@ static bool Queue(uint8_t kind, uint32_t sequence, const uint8_t *payload, uint1
     /* Reserve two queue entries for command replies. Status may be skipped;
        an ACK must not be dropped behind periodic telemetry. */
     uint8_t free_slots = (uint8_t)((tx_tail + TX_SLOTS - tx_head - 1U) % TX_SLOTS);
-    if (kind == 0x20U && free_slots <= 2U)
+    if ((kind == 0x20U || kind == 0x21U) && free_slots <= 2U)
     {
         ++debug_uart.telemetry_skipped;
         return false;
@@ -148,7 +150,7 @@ static void Command(void)
         Ack(sequence, action, 1, true);
         return;
     }
-    if (action > ROBOT_BLOCK_EXIT)
+    if (action > ROBOT_MOTION_CONFIG)
     {
         Ack(sequence, action, -1, true);
         return;
@@ -162,6 +164,8 @@ static void Command(void)
     robot_can.chassis_vx = Float(p + 20);
     robot_can.chassis_vy = Float(p + 24);
     robot_can.chassis_omega = Float(p + 28);
+    if (action == ROBOT_STRAFE_TRIM || action == ROBOT_MOTION_CONFIG)
+        for (unsigned i = 0; i < 6; ++i) robot_can.strafe_trim[i] = Float(p + 8U + 4U*i);
     waiting_count = robot_can.commands;
     waiting_sequence = sequence;
     waiting_action = action;
@@ -209,7 +213,12 @@ static void Telemetry(uint32_t now)
 #else
     Put32(p + 4, 1U);
 #endif
-    Put32(p + 8, robot_can.vision_enabled | (robot_can.disable_latched << 8));
+    uint32_t flags = robot_can.vision_enabled | (robot_can.disable_latched << 8);
+#if defined(ZDT42_VISION_TARGET)
+    if (BlockVision_IsEnabled()) flags |= 2U;
+    if (BLOCK_ONLY_TEST) flags |= 4U;
+#endif
+    Put32(p + 8, flags);
     Put32(p + 12, debug_uart.rx_errors + debug_uart.crc_errors + debug_uart.tx_errors);
     Put32(p + 16, debug_uart.tx_dropped);
     Put32(p + 20, zdt42_bus.tx_errors);
@@ -248,6 +257,20 @@ static void Telemetry(uint32_t now)
     PutFloat(p + 288, line_follow.kd);
 #endif
     (void)Queue(0x20U, now, p, sizeof(p));
+}
+static void Configuration(uint32_t now)
+{
+    uint8_t p[96] = {0};
+    Put32(p, 2U); Put32(p+4, chassis_trim_revision);
+    for (unsigned d=0; d<2; ++d)
+        for (unsigned i=0; i<6; ++i) PutFloat(p+8+24*d+4*i, chassis_strafe_trim[d].value[i]);
+    Put32(p+56, dm4310.tx_frames); Put32(p+60, dm4310.start_status);
+    Put32(p+64, Dm4310_GetSpecialId());
+#if defined(ZDT42_VISION_TARGET)
+    Put32(p+68, BlockVision_IsEnabled());
+#endif
+    for (unsigned i=0; i<6; ++i) PutFloat(p+72+4*i, chassis_motion_config[i]);
+    (void)Queue(0x21U, now, p, sizeof(p));
 }
 void DebugUart_Init(UART_HandleTypeDef *uart)
 {
@@ -338,6 +361,11 @@ void DebugUart_Poll(void)
         }
     }
     uint32_t now = HAL_GetTick();
+    if (now - last_config_ms >= 500U)
+    {
+        last_config_ms = now;
+        Configuration(now);
+    }
     if (tx_busy && now - tx_started_ms >= TX_TIMEOUT_MS)
     {
         /* Recover a transfer whose completion interrupt never arrived.

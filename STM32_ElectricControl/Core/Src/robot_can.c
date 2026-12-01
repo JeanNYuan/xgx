@@ -17,6 +17,21 @@ static bool latched;
 static bool manual_chassis;
 static uint32_t last_chassis_ms;
 
+static void TakeManualControl(void)
+{
+#if defined(ZDT42_VISION_TARGET)
+    if (BlockVision_IsEnabled())
+    {
+        BlockVision_SetEnabled(false);
+        /* Cancel the vision axis before a new manual position command. */
+        (void)Zdt42_Request(ZDT42_STOP, 6U, 0, 0, 0U);
+    }
+#endif
+    robot_can.vision_enabled = 0U;
+    manual_chassis = false;
+    Chassis_Stop();
+}
+
 void RobotCan_Init(void)
 {
     (void)Dm4310_Init(&hcan2);
@@ -54,10 +69,14 @@ void RobotCan_Poll(void)
             RobotCan_LatchDisable();
             accepted = true;
         }
-        else if (!latched && (robot_can.vision_enabled == 0U ||
-                             request == ROBOT_MANUAL_MODE || request == ROBOT_PID_GAINS ||
-                             request == ROBOT_BLOCK_MODE || request == ROBOT_BLOCK_EXIT))
+        else if (!latched)
         {
+            /* Manual mechanisms must not compete with either vision controller.
+               The host sends MANUAL first; direct debugger requests also work. */
+            if ((request >= ROBOT_ZDT_ENABLE && request <= ROBOT_DM_DISABLE) ||
+                request == ROBOT_MANUAL_MODE || request == ROBOT_GANTRY_INCREMENT ||
+                (request == ROBOT_CHASSIS_VELOCITY && robot_can.vision_enabled))
+                TakeManualControl();
             switch (request)
             {
                 case ROBOT_ZDT_ENABLE:
@@ -71,10 +90,26 @@ void RobotCan_Poll(void)
                     break;
                 case ROBOT_GANTRY_RELATIVE:
                 case ROBOT_GANTRY_ABSOLUTE:
+                case ROBOT_GANTRY_INCREMENT:
                     if (address >= 5U && address <= 6U && rpm > 0U && rpm <= 3000U && acc <= 255U)
                     {
-                        accepted = Zdt42_Request(request == ROBOT_GANTRY_RELATIVE ?
-                                                 ZDT42_MOVE_RELATIVE : ZDT42_MOVE_ABSOLUTE,
+                        const volatile Zdt42Status *axis = &zdt42_status[address - 1U];
+                        /* Report readiness before accepting a queued move; otherwise
+                           the UART ACK could say accepted while Submit rejects it. */
+                        if (!axis->online || HAL_GetTick() - axis->updated_ms >= 1200U)
+                        {
+                            robot_can.accepted = -4;
+                            Dm4310_Poll();
+                            return;
+                        }
+                        if ((axis->motor_flags & (ZDT42_MOTOR_ENABLED | ZDT42_MOTOR_STALL_FLAGS)) != ZDT42_MOTOR_ENABLED)
+                        {
+                            robot_can.accepted = -5;
+                            Dm4310_Poll();
+                            return;
+                        }
+                        accepted = Zdt42_Request(request == ROBOT_GANTRY_INCREMENT ? ZDT42_MOVE_INCREMENT :
+                                                 request == ROBOT_GANTRY_RELATIVE ? ZDT42_MOVE_RELATIVE : ZDT42_MOVE_ABSOLUTE,
                                                  (uint8_t)address, (int32_t)rpm,
                                                  robot_can.position_pulses, (uint8_t)acc);
                     }
@@ -86,21 +121,26 @@ void RobotCan_Poll(void)
                 case ROBOT_DM_DISABLE: accepted = Dm4310_Disable(); break;
                 case ROBOT_CHASSIS_VELOCITY:
                 {
-#if defined(ZDT42_VISION_TARGET) && BLOCK_ONLY_TEST
-                    /* 独立调试：K230 可能没上电，物块视觉会每帧 Chassis_Stop()
-                       把上位机的手动速度覆盖掉。收到速度命令先退出物块视觉。 */
-                    BlockVision_SetEnabled(false);
+#if defined(ZDT42_VISION_TARGET)
+                    /* Disable once at takeover. Repeatedly stopping here would
+                       reset the soft-start on every UART velocity heartbeat. */
+                    if (BlockVision_IsEnabled()) BlockVision_SetEnabled(false);
 #endif
                     ChassisVelocity velocity = {robot_can.chassis_vx, robot_can.chassis_vy,
                                                 robot_can.chassis_omega};
-                    if (isfinite(velocity.vx) && isfinite(velocity.vy) && isfinite(velocity.omega) &&
-                        fabsf(velocity.vx) <= 600.0f && fabsf(velocity.vy) <= 600.0f &&
-                        fabsf(velocity.omega) <= 1.8f)
+                    if (Chassis_SetVelocity(&velocity))
                     {
-                        Chassis_SetVelocity(&velocity);
                         manual_chassis = true;
                         last_chassis_ms = HAL_GetTick();
                         accepted = true;
+                    }
+                    else
+                    {
+                        manual_chassis = false;
+                        Chassis_Stop();
+                        robot_can.accepted = -6; /* Invalid/unrepresentable wheel speed. */
+                        Dm4310_Poll();
+                        return;
                     }
                     break;
                 }
@@ -113,10 +153,20 @@ void RobotCan_Poll(void)
                     Chassis_Stop();
                     accepted = true;
                     break;
+                case ROBOT_STRAFE_TRIM:
+                    if (address == 1U || address == 2U)
+                        accepted = Chassis_SetStrafeTrim((uint8_t)(address - 1U), (const float *)robot_can.strafe_trim);
+                    break;
+                case ROBOT_MOTION_CONFIG:
+                    accepted = Chassis_SetMotionConfig((const float *)robot_can.strafe_trim);
+                    break;
+                case ROBOT_DM_ROUTE:
+                    if (address == 1U || address == 2U)
+                        accepted = Dm4310_SetSpecialId(address == 1U ? DM4310_CAN_ID : 0x100U + DM4310_CAN_ID);
+                    break;
                 case ROBOT_VISION_MODE:
 #if defined(ZDT42_VISION_TARGET) && !BLOCK_ONLY_TEST
-                    manual_chassis = false;
-                    Chassis_Stop();
+                    TakeManualControl(); /* Stop block alignment/axis before line following. */
                     LineFollow_Start();
                     robot_can.vision_enabled = 1U;
                     accepted = true;

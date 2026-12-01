@@ -33,8 +33,21 @@ typedef struct
 
 void Chassis_Init(void);
 
-/* Ask the chassis to move. Takes effect on the next dispatch slot (~20 ms). */
-void Chassis_SetVelocity(const ChassisVelocity *velocity);
+/* Per strafe direction: FL, RL, FR, RR lateral gains, forward drift ratio,
+   yaw tangent ratio. Defaults {1,1,1,1,0,0}; RAM only. */
+typedef struct { float value[6]; } ChassisStrafeTrim;
+extern ChassisStrafeTrim chassis_strafe_trim[2]; /* 0 left, 1 right */
+extern uint32_t chassis_trim_revision;
+bool Chassis_SetStrafeTrim(uint8_t direction, const float value[6]);
+/* Forward side/yaw ratio, reverse side/yaw ratio, wheel acceleration mm/s^2,
+   reserved=0. RAM calibration; stop and disable bypass the acceleration ramp. */
+extern float chassis_motion_config[6];
+bool Chassis_SetMotionConfig(const float value[6]);
+
+/* No chassis tuning speed cap. Reject nonfinite values or a wheel mix beyond
+   the Emm protocol's 3000 RPM; never silently scale the requested velocity.
+   Accepted targets take effect through the configured acceleration ramp. */
+bool Chassis_SetVelocity(const ChassisVelocity *velocity);
 
 /* Ramp every wheel to zero and leave the motors enabled. */
 void Chassis_Stop(void);

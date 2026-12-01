@@ -1,5 +1,30 @@
 #include "chassis.h"
 #include "zdt42_can.h"
+#include <math.h>
+#include <string.h>
+
+ChassisStrafeTrim chassis_strafe_trim[2] = {{{1,1,1,1,0,0}},{{1,1,1,1,0,0}}};
+uint32_t chassis_trim_revision;
+float chassis_motion_config[6] = {0,0,0,0,120.0f,0};
+bool Chassis_SetMotionConfig(const float value[6])
+{
+    for (unsigned i=0; i<6; ++i) if (!isfinite(value[i])) return false;
+    for (unsigned i=0; i<4; ++i) if (fabsf(value[i]) > 0.5f) return false;
+    if (value[4] < 20.0f || value[4] > 1000.0f || value[5] != 0.0f) return false;
+    memcpy(chassis_motion_config, value, sizeof(chassis_motion_config));
+    ++chassis_trim_revision;
+    return true;
+}
+bool Chassis_SetStrafeTrim(uint8_t direction, const float value[6])
+{
+    if (direction > 1U) return false;
+    for (unsigned i = 0; i < 6; ++i)
+        if (!isfinite(value[i]) || (i < 4 ? (value[i] < 0.5f || value[i] > 1.5f) :
+                                          (value[i] < -0.5f || value[i] > 0.5f))) return false;
+    memcpy(chassis_strafe_trim[direction].value, value, sizeof(chassis_strafe_trim[direction].value));
+    ++chassis_trim_revision;
+    return true;
+}
 
 /* ---- Configuration ------------------------------------------------------ */
 
@@ -24,17 +49,9 @@ static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
 /* Below this the wheel is commanded to a hard stop instead of a crawl. */
 #define CHASSIS_RPM_DEADBAND  1.0f
 
-/* 单轮最大线速度 mm/s。任一轮子超过它就对全部四轮等比缩放，
-   保持运动方向/轮速差不变，避免单轮先饱和导致底盘跑偏。0 = 不限幅。 */
-#define CHASSIS_MAX_WHEEL_MM_S  600
-
-/* ---- Turn boost (麦轮底层优化) ----------------------------------------
-   麦轮逆运动学里内侧轮速 = vx - k*omega。满舵时 k*omega 会吃掉 vx，
-   内侧轮被压到 0 甚至反转（表现就是"转弯时一边轮子完全停下"）。
-   这里给一个内侧轮速下限：当转弯会让内侧轮低于该值时，整组轮速一起上抬，
-   既保住内侧轮不停转，又保留原来的轮速差（转弯率不变），外侧轮允许比
-   LINE_SPEED 更高。单位 mm/s，0 表示关闭。 */
-#define CHASSIS_MIN_INNER_MM_S  40   /* 整数 mm/s；设为 0 关闭转弯补偿 */
+/* Emm F6/FD command range, not a chassis speed tuning limit.
+   Reject an unrepresentable wheel mix instead of silently scaling it down. */
+#define CHASSIS_PROTOCOL_MAX_RPM 3000.0f
 
 /* A status block older than this counts as unknown, not as ready. The driver
    refreshes each motor every ~300 ms, so 1200 ms is four missed rounds -- loose
@@ -60,6 +77,8 @@ static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
 
 static ChassisVelocity target;
 static int32_t wheel_rpm[WHEEL_COUNT];
+static float ramped_linear[WHEEL_COUNT];
+static uint32_t last_ramp_ms;
 static uint8_t dispatch_index;
 static uint32_t last_dispatch_ms;
 
@@ -131,77 +150,71 @@ static int32_t RpmToCommand(float rpm)
     return (int32_t)(rpm + 0.5f);
 }
 
-/* Wheel mixing calibrated against the user's six physical motion tests.
-   Positive vx = towards the nose, positive vy = towards the left,
-   positive omega = counter-clockwise seen from above.
-
-   Previous commands produced: +vx -> backward, +vy -> clockwise,
-   +omega -> right strafe. Inverting motor polarity fixes forward/backward;
-   exchanging the lateral and yaw wheel patterns then fixes the other axes.
-   Lateral remains mm/s and yaw remains rad/s (with the geometry factor k).
-   Keep this correction here so UART, vision, self-test and direct API callers
-   all use the same body coordinates. The physical corner map stays unchanged. */
-static void SolveWheelRpm(const ChassisVelocity *v)
+/* Wheel assembly correction requested by the user:
+   exchange the previous strafe and yaw wheel patterns, keeping physical
+   corner addresses and forward motor polarity unchanged. vy is mm/s and
+   omega is rad/s; k converts yaw to wheel linear velocity before mixing.
+   All API callers (host, vision, self-test) share this mapping. */
+static bool MixWheelLinear(const ChassisVelocity *v, float linear[WHEEL_COUNT])
 {
+    if (!v || !isfinite(v->vx) || !isfinite(v->vy) || !isfinite(v->omega)) return false;
     const float half_base  = CHASSIS_WHEEL_BASE_MM * 0.5f;
     const float half_track = CHASSIS_TRACK_WIDTH_MM * 0.5f;
     const float k = (half_base + half_track) * CHASSIS_SPIN_SIGN;
 
     const float vy = v->vy * CHASSIS_LATERAL_SIGN;
 
-    /* Turn boost: raise the whole vx so the inner wheels never stall.
-       k*|omega| is the spin term that subtracts from the inner wheels. */
-    float vx = v->vx;
-#if CHASSIS_MIN_INNER_MM_S > 0
-    /* 只在真的在转向时才补偿：静止/直行（omega=0）绝不能凭空加速。
-       之前这里无条件抬 vx，导致上电 target 全 0 时四轮被顶到 40mm/s 自己转。 */
-    const float turn = k * v->omega;
-    const float spin = turn < 0.0f ? -turn : turn;
-    if (spin > 0.0f && v->vx != 0.0f)
-    {
-        const float need = spin + (vy < 0.0f ? -vy : vy) + (float)CHASSIS_MIN_INNER_MM_S;
-        const float speed = vx < 0.0f ? -vx : vx;
-        if (speed < need)
-        {
-            vx = vx < 0.0f ? -need : need; /* Preserve commanded travel direction. */
-        }
-    }
-#endif
+    /* Add the requested translation and rotation wheel vectors directly.
+       A zero or reversing inner-wheel target is valid for a tight curve;
+       increasing vx here would change the requested path and bend radius. */
+    const float vx = v->vx;
 
-    /* mm/s at each wheel, before the mm/s to RPM conversion. */
-    float linear[WHEEL_COUNT] =
+    /* Calibration offsets are retired after correcting the wheel assembly.
+       Keep the acceleration ramp below; only the two wheel patterns change. */
+    const float yaw = k * v->omega;
+    linear[WHEEL_FL] = vx - vy - yaw;
+    linear[WHEEL_RL] = vx + vy - yaw;
+    linear[WHEEL_FR] = vx + vy + yaw;
+    linear[WHEEL_RR] = vx - vy + yaw;
+    for (uint8_t i=0U; i<WHEEL_COUNT; ++i)
     {
-        vx - vy - k * v->omega,   /* FL: address 3 */
-        vx - vy + k * v->omega,   /* RL: address 4 */
-        vx + vy + k * v->omega,   /* FR: address 2 */
-        vx + vy - k * v->omega    /* RR: address 1 */
-    };
+        if (!isfinite(linear[i]) || fabsf(linear[i] * RPM_PER_MM_S) > CHASSIS_PROTOCOL_MAX_RPM)
+            return false;
+    }
+    return true;
+}
 
-#if CHASSIS_MAX_WHEEL_MM_S > 0
-    /* 等比缩放：找最大轮速，超限时所有轮子一起乘同一系数。
-       这样"直行/转向比例"不变，车不会因单个轮子饱和而跑偏。 */
-    float peak = 0.0f;
-    for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
+static void SolveWheelRpm(const ChassisVelocity *v)
+{
+    float linear[WHEEL_COUNT];
+    if (!MixWheelLinear(v, linear))
     {
-        const float a = linear[i] < 0.0f ? -linear[i] : linear[i];
-        if (a > peak)
-        {
-            peak = a;
-        }
+        Chassis_Stop();
+        return;
     }
-    if (peak > (float)CHASSIS_MAX_WHEEL_MM_S)
+
+    /* Ramp the actual wheel setpoints after vector addition.
+       One interpolation fraction for all wheels preserves the requested mix.
+       Repeated UART heartbeats do not reset the ramp. A long pause must not
+       turn into a large acceleration step when execution resumes. */
+    const uint32_t now = HAL_GetTick();
+    uint32_t elapsed = now - last_ramp_ms;
+    last_ramp_ms = now;
+    if (elapsed > 20U) elapsed = 20U;
+    float delta_peak = 0.0f;
+    for (uint8_t i=0; i<WHEEL_COUNT; ++i)
     {
-        const float scale = (float)CHASSIS_MAX_WHEEL_MM_S / peak;
-        for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
-        {
-            linear[i] *= scale;
-        }
+        const float delta = fabsf(linear[i] - ramped_linear[i]);
+        if (delta > delta_peak) delta_peak = delta;
     }
-#endif
+    const float step = chassis_motion_config[4] * (float)elapsed * 0.001f;
+    const float fraction = delta_peak > step ? step / delta_peak : 1.0f;
+    for (uint8_t i=0; i<WHEEL_COUNT; ++i)
+        ramped_linear[i] += (linear[i] - ramped_linear[i]) * fraction;
 
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
-        float rpm = linear[i] * RPM_PER_MM_S;
+        float rpm = ramped_linear[i] * RPM_PER_MM_S;
         rpm *= (float)motor_sign[WHEEL_ADDRESS[i] - 1U];
         wheel_rpm[i] = RpmToCommand(rpm);
     }
@@ -261,6 +274,8 @@ void Chassis_Init(void)
     target.vx = 0.0f;
     target.vy = 0.0f;
     target.omega = 0.0f;
+    memset(ramped_linear, 0, sizeof(ramped_linear));
+    last_ramp_ms = HAL_GetTick();
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
         wheel_rpm[i] = 0;
@@ -289,15 +304,17 @@ bool Chassis_IsReady(void)
     return true;
 }
 
-void Chassis_SetVelocity(const ChassisVelocity *velocity)
+bool Chassis_SetVelocity(const ChassisVelocity *velocity)
 {
-    if (disable_latched)
+    float linear[WHEEL_COUNT];
+    if (disable_latched || !MixWheelLinear(velocity, linear))
     {
-        return;
+        return false;
     }
     selftest_active = false;
     wheel_test_active = false;
     target = *velocity;
+    return true;
 }
 
 void Chassis_Stop(void)
@@ -307,6 +324,8 @@ void Chassis_Stop(void)
     target.vx = 0.0f;
     target.vy = 0.0f;
     target.omega = 0.0f;
+    memset(ramped_linear, 0, sizeof(ramped_linear));
+    last_ramp_ms = HAL_GetTick();
     /* 立即清轮速指令：光清 target 要等下一次 SolveWheelRpm 才生效，
        十字急停时这 20ms 的延迟表现就是"没完全停下"。 */
     for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
@@ -518,6 +537,16 @@ void Chassis_Update(void)
         return;
     }
 
+    if (!Chassis_IsReady())
+    {
+        /* Start the ramp only after all four drives are ready; do not build
+           up a hidden full-speed demand while a drive is still enabling. */
+        memset(ramped_linear, 0, sizeof(ramped_linear));
+        memset(wheel_rpm, 0, sizeof(wheel_rpm));
+        last_ramp_ms = HAL_GetTick();
+        Chassis_Dispatch();
+        return;
+    }
     SolveWheelRpm(&target);
     Chassis_Dispatch();
 }

@@ -24,11 +24,6 @@
 #define NOMINAL_SAMPLE_S   0.020f
 #define OMEGA_FILTER_S     0.037f     /* Gives alpha about 0.35 at 20 ms. */
 
-/* ---- 动态减速：大偏差降速，给控制器更多反应时间（开源共识） ----
-   偏差小全速 180，偏差大降到 TURN_MIN_SPEED。按 steer 的绝对值比例。 */
-#define TURN_MIN_SPEED    90.0f     /* 满舵时的最低速度 mm/s（180 的一半） */
-#define TURN_SPEED_START  300       /* steer 超过此值开始减速 */
-
 volatile LineFollowStatus line_follow;
 
 static UART_HandleTypeDef *vision_uart;
@@ -294,6 +289,9 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
+    line_follow.target_vx_mm_s = 0.0f;
+    line_follow.target_vy_mm_s = 0.0f;
+    line_follow.target_omega_rad_s = 0.0f;
     ResetSteering();
     line_follow.state = LINE_FOLLOW_WAIT_STREAM;
 }
@@ -306,6 +304,9 @@ void LineFollow_Stop(void)
         ResetSteering();
         line_follow.steer = 0;
         Chassis_Stop();
+        line_follow.target_vx_mm_s = 0.0f;
+        line_follow.target_vy_mm_s = 0.0f;
+        line_follow.target_omega_rad_s = 0.0f;
         line_follow.state = LINE_FOLLOW_STOPPED;
         (void)SendText("$STOP\n");
     }
@@ -343,20 +344,24 @@ static void ApplySteeringSample(void)
     }
 
     line_follow.steer = (int16_t)(omega_filtered / OMEGA_MAX * (float)STEER_LIMIT);
-    float speed = LINE_SPEED_MM_S;
-    const int16_t abs_steer = line_follow.steer < 0 ? (int16_t)-line_follow.steer : line_follow.steer;
-    if (abs_steer > TURN_SPEED_START)
+    /* Body twist = forward translation + PID clockwise/counter-clockwise yaw.
+       Keep vx independent of steering, with no sideways (vy) correction.
+       The chassis mixes both wheel vectors and ramps them continuously. */
+    const ChassisVelocity velocity = {LINE_SPEED_MM_S, 0.0f, omega_filtered};
+    if (Chassis_SetVelocity(&velocity))
     {
-        const float t = (float)(abs_steer - TURN_SPEED_START) /
-                        (float)(STEER_LIMIT - TURN_SPEED_START);
-        speed = LINE_SPEED_MM_S - t * (LINE_SPEED_MM_S - TURN_MIN_SPEED);
-        if (speed < TURN_MIN_SPEED)
-        {
-            speed = TURN_MIN_SPEED;
-        }
+        line_follow.target_vx_mm_s = velocity.vx;
+        line_follow.target_vy_mm_s = velocity.vy;
+        line_follow.target_omega_rad_s = velocity.omega;
     }
-    const ChassisVelocity velocity = {speed, 0.0f, omega_filtered};
-    Chassis_SetVelocity(&velocity);
+    else
+    {
+        ++line_follow.command_errors;
+        Chassis_Stop();
+        line_follow.target_vx_mm_s = 0.0f;
+        line_follow.target_vy_mm_s = 0.0f;
+        line_follow.target_omega_rad_s = 0.0f;
+    }
 }
 
 void LineFollow_Update(void)
@@ -416,6 +421,9 @@ void LineFollow_Update(void)
             stream_seen = false;
             line_follow.steer = 0;
             Chassis_Stop();
+            line_follow.target_vx_mm_s = 0.0f;
+            line_follow.target_vy_mm_s = 0.0f;
+            line_follow.target_omega_rad_s = 0.0f;
             (void)Zdt42_StopAllFast();
         }
     }

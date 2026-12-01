@@ -175,19 +175,10 @@ int main(void)
 #endif
 #if defined(ZDT42_VISION_TARGET)
   MX_USART3_UART_Init();   /* 巡线 K230 视觉板 PB10/PB11；USART1 保留给 debug */
-#if BLOCK_ONLY_TEST
-  /* ★独立测物块对齐：巡线暂不启用（代码保留，改 BLOCK_ONLY_TEST=0 即恢复）。
-     LineFollow_Init(&huart3);
-     LineFollow_Start(); */
-#else
   LineFollow_Init(&huart3);
   LineFollow_Start();
-#endif
-  MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3 */
+  MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3：上电不启用，仅 action14 切入 */
   BlockVision_Init(&huart2);
-#if BLOCK_ONLY_TEST
-  BlockVision_SetEnabled(true);   /* 上电直接收物块，进入 60mm/s 低速接近 */
-#endif
 #elif defined(ROBOT_CAN_TARGET)
   /* Commands arrive from the dedicated debug UART or EmberProbe. */
 #elif CHASSIS_BOOT_MODE == 2
@@ -215,13 +206,14 @@ int main(void)
     CAN_Bench_PollQueryComparison();
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
-#if !BLOCK_ONLY_TEST
+    /* ★纯巡线固件：上电只跑 K230 循线闭环。手动接管时 vision_enabled=0 让出底盘。
+       物块视觉保留但上电不启用（enabled=false 时 Update 直接返回），
+       只有收到 action14 才切入；退出 action15 回到巡线。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
-#endif
-    BlockVision_Update();   /* 物块对位：测试模式下上电即接管 */
+    BlockVision_Update();
 #endif
     /* Chassis_Update() pumps Zdt42_Poll() and dispatches one motor command
        per slot, so do not call Zdt42_Poll() here as well. */

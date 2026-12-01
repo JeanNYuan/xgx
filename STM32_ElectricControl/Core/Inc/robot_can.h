@@ -19,7 +19,11 @@ typedef enum {
     ROBOT_VISION_MODE = 12,
     ROBOT_PID_GAINS = 13,
     ROBOT_BLOCK_MODE = 14,   /* 启用物块对位：停巡线，USART2 接管 */
-    ROBOT_BLOCK_EXIT = 15    /* 退出物块对位：回巡线模式 */
+    ROBOT_BLOCK_EXIT = 15,   /* 退出物块对位：回巡线模式 */
+    ROBOT_STRAFE_TRIM = 16,
+    ROBOT_DM_ROUTE = 17,
+    ROBOT_GANTRY_INCREMENT = 18,
+    ROBOT_MOTION_CONFIG = 19
 } RobotRequest;
 typedef struct {
     uint32_t address, speed_rpm, acceleration;
@@ -31,6 +35,7 @@ typedef struct {
     uint32_t commands;
     uint32_t vision_enabled;
     uint32_t disable_latched;
+    float strafe_trim[6];
 } RobotCanCommand;
 extern volatile RobotCanCommand robot_can;
 void RobotCan_Init(void);

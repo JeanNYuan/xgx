@@ -14,7 +14,9 @@
        需要上电 60mm/s 自动接近时，把 block_vision.c 的 BLOCK_APPROACH_ENABLE 改 1。
    0 = 原行为：上电巡线，上位机 action 14 才切物块模式。
    单独测物块对齐时保持 1；测完整流程改回 0。 */
-#define BLOCK_ONLY_TEST 1
+#ifndef BLOCK_ONLY_TEST
+#define BLOCK_ONLY_TEST 0  /* K230 line following; action 14 still selects block alignment. */
+#endif
 
 typedef struct
 {

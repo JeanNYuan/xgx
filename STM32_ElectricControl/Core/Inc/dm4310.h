@@ -18,6 +18,8 @@ typedef struct {
 } Dm4310Status;
 extern volatile Dm4310Status dm4310;
 HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can);
+bool Dm4310_SetSpecialId(uint32_t id);
+uint32_t Dm4310_GetSpecialId(void);
 bool Dm4310_Enable(void);
 bool Dm4310_SetPosition(float position_rad, float velocity_limit_rad_s);
 bool Dm4310_Disable(void);

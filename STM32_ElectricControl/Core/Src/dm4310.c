@@ -6,6 +6,15 @@ volatile Dm4310Status dm4310;
 static CAN_HandleTypeDef *bus;
 static bool streaming, disable_latched, disable_pending;
 static uint32_t last_tx_ms;
+static uint32_t last_status_ms;
+static uint32_t special_id = DM4310_SPECIAL_ID;
+bool Dm4310_SetSpecialId(uint32_t id)
+{
+    if (streaming || disable_pending || (id != DM4310_CAN_ID && id != 0x100U + DM4310_CAN_ID)) return false;
+    special_id = id;
+    return true;
+}
+uint32_t Dm4310_GetSpecialId(void) { return special_id; }
 static float target_position, target_velocity;
 
 static bool Send(uint32_t id, const uint8_t data[8])
@@ -32,7 +41,7 @@ static bool Special(uint8_t code)
     uint8_t data[8];
     memset(data, 0xFF, sizeof(data));
     data[7] = code;
-    return Send(DM4310_SPECIAL_ID, data);
+    return Send(special_id, data);
 }
 
 HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can)
@@ -40,6 +49,9 @@ HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can)
     bus = can;
     dm4310.start_status = HAL_ERROR;
     streaming = false;
+    disable_latched = false;
+    disable_pending = false;
+    last_status_ms = HAL_GetTick();
     CAN_FilterTypeDef filter = {0};
     /* Bank 14 belongs to CAN2; banks 0..5 belong to the six Emm devices.
        Learn the host feedback ID since the actual MST_ID is user-configured. */
@@ -82,7 +94,7 @@ bool Dm4310_SetPosition(float position, float velocity)
 {
     if (disable_latched || disable_pending || dm4310.online == 0U || dm4310.state != 1U ||
         !isfinite(position) || !isfinite(velocity) || position < -12.5f ||
-        position > 12.5f || velocity <= 0.0f || velocity > 30.0f)
+        position > 12.5f || velocity <= 0.0f)
     {
         return false;
     }
@@ -177,5 +189,13 @@ void Dm4310_Poll(void)
         {
             last_tx_ms = now;
         }
+    }
+    /* DM firmware is request/reply: one enable reply alone cannot keep online
+       status fresh while the user edits a target. Read status without motion. */
+    if (!streaming && now - last_status_ms >= 100U)
+    {
+        const uint8_t query[8] = {DM4310_CAN_ID & 0xFFU, DM4310_CAN_ID >> 8, 0xCCU,0,0,0,0,0};
+        last_status_ms = now;
+        (void)Send(0x7FFU, query);
     }
 }
