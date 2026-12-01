@@ -82,9 +82,19 @@ def init():
     sensor.reset()
     sensor.set_framesize(width=W, height=H, chn=CAM_CHN_ID_0)
     sensor.set_pixformat(Sensor.RGB565, chn=CAM_CHN_ID_0)
-    sensor.set_auto_exposure(False, exposure_us=20000)  # 固定曝光
-    sensor.set_auto_gain(False, gain_db=8)
-    sensor.set_auto_wb(False, rgb_gain_db=(60, 60, 60))  # ★ 关自动白平衡，颜色才稳
+    # ★固件兼容：部分 K230 固件的 Sensor 没有这些手动设置方法，缺则跳过用默认。
+    try:
+        sensor.set_auto_exposure(False, exposure_us=20000)  # 固定曝光
+    except Exception:
+        pass
+    try:
+        sensor.set_auto_gain(False, gain_db=8)
+    except Exception:
+        pass
+    try:
+        sensor.set_auto_wb(False, rgb_gain_db=(60, 60, 60))  # ★ 关自动白平衡，颜色才稳
+    except Exception:
+        pass
     if DEBUG_MODE:
         Display.init(Display.ST7701, width=640, height=480, to_ide=True)
     MediaManager.init()
