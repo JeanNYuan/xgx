@@ -115,7 +115,7 @@ function received(frame){
  }else if(frame.kind===32){
   try{
    const next=P.telemetry(frame.payload);
-   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复120，请重新读取");records=[];deviceConfig=null;log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
+   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复300，请重新读取");records=[];deviceConfig=null;log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
    snapshot=next;lastTelemetry=performance.now();records.push(next);if(records.length>6000)records.shift();
    render();refreshButtons();
   }catch(error){notify(error.message,true);log(error.message);}
