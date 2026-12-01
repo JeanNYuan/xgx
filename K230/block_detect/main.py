@@ -133,6 +133,21 @@ def detect(img):
     return order, slots
 
 
+def find_rightmost_block(img):
+    """★抓取模式目标选择：画面只有一个物块就直接对准；多个则对准最靠右的那个。
+    不依赖工位归属、不要求物块靠近中线（原版写死 GRAB_SLOT=1 中工位才追）。
+    三色各取最大块后按 cx 比较。返回 (cx, cy, key, blob) 或 None。"""
+    best = None
+    for key in "RGB":
+        r = find_color(img, key)
+        if r is None:
+            continue
+        cx, cy, w, h, blob = r
+        if best is None or cx > best[0]:
+            best = (cx, cy, key, blob)
+    return best
+
+
 def find_rings(img, key):
     """按颜色检测虚线多层圆环（彩环版）：环颜色 = LAB_TH[key]。
     已放置判定：环心 16x16 内有同色实心块（area≥RING_CORE_AREA）→ 剔除。
@@ -263,11 +278,16 @@ def main():
                 dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
                 deg = math.degrees(math.atan(dx / F_PX))
                 on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
-        elif GRAB_SLOT in slots:
-            _, cx, cy, _ = slots[GRAB_SLOT]
-            dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
-            deg = math.degrees(math.atan(dx / F_PX))
-            on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
+        else:
+            # ★抓取模式默认：单块直接对准，多块选最靠右的；不再按 GRAB_SLOT 中工位归属
+            r = find_rightmost_block(img)
+            if r is None:
+                state = 8   # 8 = 画面没有可识别物块
+            else:
+                cx, cy, key, blob = r
+                dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
+                deg = math.degrees(math.atan(dx / F_PX))
+                on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
 
         # ---- 对位判定：连续 N 帧满足才置位，失准即复位并重新武装 GRAB_OK ----
         hold_n = RING_HOLD_N if RING_MODE else ALIGN_HOLD_N
