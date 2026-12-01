@@ -45,7 +45,7 @@ PRINT_MS      = 500     # 控制台打印节流(ms)：逐帧 print 在低帧率�
 # ---- 调试日志（写 SD 卡，断电后可读；出问题先看 /sdcard/block_debug.log）----
 LOG_PATH      = "/sdcard/block_debug.log"
 LOG_ENABLED   = True
-LOG_MS        = 1000    # 状态日志节流(ms)
+LOG_MS        = 500     # 状态日志节流(ms)：缩小到 0.5s，便于确认程序是否仍在跑
 FRAME_WARN_MS = 300     # 单帧耗时超过此值记 slow-frame 告警
 
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
@@ -327,7 +327,9 @@ def main():
         #   ★超时保护：snapshot 偶发返回 None/卡住时记日志并跳过本帧，不让主循环死等
         t_frame = time.ticks_ms()
         try:
-            img = sensor.snapshot(chn=CAM_CHN_ID_0)
+            # ★必须 .copy()：snapshot 返回 sensor 内部环形缓冲的引用，下一帧采集会覆写它。
+            #   在它上面画框再 show_image 会画面冻结（实测卡第一帧）；copy 出独立图像才稳。
+            img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
             if img is None:
                 log("WARN: snapshot None @%d, skip frame" % t_frame)
                 time.sleep_ms(10)
