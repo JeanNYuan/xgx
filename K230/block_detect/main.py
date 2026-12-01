@@ -237,21 +237,27 @@ def find_rings(img, key):
 
 
 def draw_debug(img, slots, order, dx, dy, deg, aligned, target_blob=None, fps=0.0):
-    """320x240 原图直接画调试框，无缩放。"""
+    """320x240 原图直接画调试框，无缩放。
+    ★2026-12-01 卡死修复：blob.rect() 元组传法在部分固件会阻塞；坐标可能为负。
+      改用 app.py 实拍验证过的显式 x/y/w/h，所有坐标钳到 >=0，scale 用整数。"""
+    def bx(v):
+        return max(0, int(v))
+
     for sx in SLOT_X:
-        img.draw_line(sx, 40, sx, 200, color=(0, 255, 255), thickness=1)
+        img.draw_line(int(sx), 40, int(sx), 200, color=(0, 255, 255), thickness=1)
     for i, (key, cx, cy, blob) in slots.items():
-        img.draw_rectangle(blob.rect(), color=(0, 255, 0), thickness=2)
-        img.draw_string(blob.x(), blob.y() - 14, key, color=(255, 255, 255), scale=1.5)
+        x, y, w, h = blob.x(), blob.y(), blob.w(), blob.h()
+        img.draw_rectangle(bx(x), bx(y), bx(w), bx(h), color=(0, 255, 0), thickness=2)
+        img.draw_string(bx(x), bx(y - 14), key, color=(255, 255, 255), scale=1)
     if target_blob is not None:
-        img.draw_rectangle(target_blob.rect(), color=(255, 0, 255), thickness=2)
+        x, y, w, h = target_blob.x(), target_blob.y(), target_blob.w(), target_blob.h()
+        img.draw_rectangle(bx(x), bx(y), bx(w), bx(h), color=(255, 0, 255), thickness=2)
     img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=12, thickness=2)
-    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=1.5)
-    img.draw_string(4, 26, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
-                    color=(255, 0, 0), scale=1.5)
-    img.draw_string(4, 48, "FPS:%.1f" % fps, color=(200, 200, 200), scale=1.5)
+    img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=1)
+    img.draw_string(4, 20, "dx:%d dy:%d" % (dx, dy), color=(255, 0, 0), scale=1)
+    img.draw_string(4, 36, "FPS:%.1f" % fps, color=(200, 200, 200), scale=1)
     if aligned:
-        img.draw_string(4, 70, "ALIGNED - GRAB!", color=(0, 255, 0), scale=2)
+        img.draw_string(4, 52, "ALIGNED!", color=(0, 255, 0), scale=1)
 
 
 def send(order, dx, dy, deg, aligned, state):
@@ -310,6 +316,7 @@ def main():
     last_send = 0
     last_print = 0
     last_log = 0
+    trace_done = False   # 首次识别到物块时写一次逐阶段 trace，定位卡死点
     clock = time.clock()
     log("LOOP: start, single-channel %dx%d debug=%s" % (W, H, DEBUG_MODE))
     while True:
@@ -405,15 +412,24 @@ def main():
 
         # ---- 流式上报（每帧节流 SEND_MS，电控边移车边看偏差）----
         now = time.ticks_ms()
+        if not trace_done and state == 0:
+            log("TRACE: detected, before send")
         if time.ticks_diff(now, last_send) >= SEND_MS:
             send(order, dx, dy, deg, aligned, state)
             last_send = now
+        if not trace_done and state == 0:
+            log("TRACE: send done, before draw")
 
         if DEBUG_MODE:
             # ★320x240 原图直接显示（占屏幕左上角 1/4）
             draw_debug(img, slots, order, dx, dy, deg, aligned,
                        target_blob, clock.fps())
+            if not trace_done and state == 0:
+                log("TRACE: draw done, before show_image")
             Display.show_image(img)
+            if not trace_done and state == 0:
+                log("TRACE: show_image done")
+                trace_done = True
         if time.ticks_diff(now, last_print) >= PRINT_MS:
             print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
                   % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
