@@ -13,7 +13,7 @@
 #define STREAM_TIMEOUT_MS 400U   /* 放宽到 400ms：单帧抖动不再误判断流，车保持上一帧速度继续走 */
 #define STALL_STOP_MS    2000U   /* 连续 2s 无有效帧才真停车，避免失控 */
 #define RUN_RETRY_MS 500U
-#define LINE_SPEED_MM_S 360.0f   /* 前进速度 360 mm/s（转向免斜坡后再提速） */
+#define LINE_SPEED_MM_S 500.0f   /* 前进速度 500 mm/s（360实测正常后再提速） */
 
 /* Normalize the pixel error to +/-1. The output is yaw rate in rad/s. */
 #define ERROR_PX_NORM      320.0f
