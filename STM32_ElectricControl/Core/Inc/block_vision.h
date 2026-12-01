@@ -9,8 +9,9 @@
    aligned=1 -> GRAB_OK 事件，停稳等待抓取。 */
 
 /* ★物块对齐独立测试模式（2026-12-01）：
-   1 = 上电不跑巡线、直接启用物块视觉，以 BLOCK_APPROACH_SPEED_MM_S 前进，
-       直到 $BLOCKS 的 state==0（目标工位识别成功）才切 dx/dy 对位闭环；
+   1 = 上电不跑巡线、直接启用物块视觉；车原地待命，不主动前进，
+       只按 $BLOCKS 的 dx/dy 做对位（原地固定调试版）。
+       需要上电 60mm/s 自动接近时，把 block_vision.c 的 BLOCK_APPROACH_ENABLE 改 1。
    0 = 原行为：上电巡线，上位机 action 14 才切物块模式。
    单独测物块对齐时保持 1；测完整流程改回 0。 */
 #define BLOCK_ONLY_TEST 1

@@ -8,8 +8,11 @@
 #include <math.h>
 
 /* ---- 可调参数（现场调这里） ---- */
-/* ★上电低速接近（BLOCK_ONLY_TEST=1 时生效） */
-#define BLOCK_APPROACH_SPEED_MM_S 60.0f  /* 上电前进速度 mm/s */
+/* ★上电接近开关（BLOCK_ONLY_TEST=1 时生效）
+   0 = 调试版（当前）：上电原地待命，不自己走，只按摄像头 dx/dy 动作
+   1 = 上电以 60mm/s 前进直到识别到物块再对位 */
+#define BLOCK_APPROACH_ENABLE    0
+#define BLOCK_APPROACH_SPEED_MM_S 60.0f  /* 上电前进速度 mm/s（仅 ENABLE=1 生效） */
 #define BLOCK_APPROACH_MAX_MS     8000U  /* 超时保护：8s 未识别到物块就停车 */
 #define BLOCK_SEEN_STATE_OK       0U     /* K230 state=0：目标工位识别成功 */
 
@@ -32,7 +35,9 @@ static char line_buf[96];
 static uint16_t line_len;
 static bool enabled;
 static bool approaching;
+#if BLOCK_APPROACH_ENABLE
 static uint32_t approach_start_ms;
+#endif
 static bool grab_latched;
 static uint32_t aligned_cnt;
 static uint32_t last_gantry_ms;
@@ -50,7 +55,9 @@ void BlockVision_Init(UART_HandleTypeDef *uart)
     line_len = 0U;
     enabled = false;
     approaching = false;
+#if BLOCK_APPROACH_ENABLE
     approach_start_ms = 0U;
+#endif
     grab_latched = false;
     aligned_cnt = 0U;
     last_gantry_ms = 0U;
@@ -63,12 +70,16 @@ void BlockVision_SetEnabled(bool on)
     enabled = on;
     grab_latched = false;
     aligned_cnt = 0U;
+#if BLOCK_APPROACH_ENABLE
     approaching = (on && BLOCK_ONLY_TEST);
     approach_start_ms = HAL_GetTick();
+#else
+    approaching = false;              /* 调试：不主动前进 */
+#endif
     block_vision.phase = approaching ? 0U : 1U;
-    if (!on)
+    if (!on || !approaching)
     {
-        Chassis_Stop();
+        Chassis_Stop();               /* 原地待命，只听摄像头 */
     }
 }
 
@@ -150,6 +161,7 @@ void BlockVision_Update(void)
     }
 #endif
 
+#if BLOCK_APPROACH_ENABLE
     /* ★上电接近：60mm/s 匀速前进，直到 $BLOCKS state=0（识别到目标物块）。
        识别成功后停一拍，下一帧起由 dx/dy 对位环接管。 */
     if (approaching)
@@ -177,6 +189,7 @@ void BlockVision_Update(void)
             return;
         }
     }
+#endif
 
     /* 帧超时保护：停车 */
     if (block_vision.frames == 0U || now - last_active_ms > BLOCK_FRAME_TIMEOUT_MS)
