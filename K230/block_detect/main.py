@@ -58,7 +58,7 @@ LAB_TH = {
 W, H = 320, 240
 GRAB_X, GRAB_Y = 160, 200  # 机械爪基准点（画面内标定）
 
-UART_ID, UART_BAUD = 2, 115200
+UART_ID, UART_BAUD = 1, 115200   # ★K230 物块板用 UART1（IO9=TX / IO10=RX）
 
 import time, math
 from machine import UART, FPIOA
@@ -75,8 +75,8 @@ os.exitpoint(os.EXITPOINT_ENABLE)
 def init():
     global sensor, uart
     fpioa = FPIOA()
-    fpioa.set_function(11, FPIOA.UART2_TXD)
-    fpioa.set_function(12, FPIOA.UART2_RXD)
+    fpioa.set_function(9, FPIOA.UART1_TXD)   # ★UART1 TX → IO9
+    fpioa.set_function(10, FPIOA.UART1_RXD)  # ★UART1 RX → IO10
     uart = UART(UART_ID, UART_BAUD)
     sensor = Sensor(width=W, height=H)
     sensor.reset()
