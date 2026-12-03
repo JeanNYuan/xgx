@@ -35,6 +35,12 @@ DY_TOL_PX     = 8       # 纵向容差(px)：与 F407 的 BLOCK_DY_DEADZONE=8 �
 ALIGN_HOLD_N  = 3       # 对准条件连续 N 帧成立才置 aligned=1（防边界抖动）
 SEND_MS       = 20      # 流式上报节流(ms)
 
+# ---- 调试：每秒存一帧【原始】画面到 SD 卡（供现场图像分析，调完可关）----
+# 存的是画调试框之前的原始帧，颜色真实——专门用来分析蓝色漏检、两物块同框等场景。
+FRAME_SAVE_ENABLE  = True
+FRAME_SAVE_MS      = 1000          # 存帧间隔(ms)
+FRAME_SAVE_DIR     = "/sdcard/frames"
+
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
 # 图纸上 3 个固定【彩色】虚线多层圆环 = 放置点：红环放红块、黄环放黄块、
 # 蓝环放蓝块——颜色即身份，电控用 $TARGET,<R/Y/B> 指定当前要放的环。
@@ -69,6 +75,8 @@ import image, os
 
 sensor = None
 uart = None
+last_save_ms = 0       # 存帧节流时间戳
+frame_seq = 0          # 存帧序号（启动时从 SD 卡续接，避免覆盖上一轮）
 os.exitpoint(os.EXITPOINT_ENABLE)
 
 
@@ -99,6 +107,48 @@ def init():
         Display.init(Display.ST7701, width=640, height=480, to_ide=True)
     MediaManager.init()
     sensor.run()
+    init_frame_saver()
+
+
+def init_frame_saver():
+    """建立存帧目录并从已有 frame_*.jpg 续接序号，避免多轮采集互相覆盖。"""
+    global frame_seq
+    try:
+        os.mkdir(FRAME_SAVE_DIR)
+    except Exception:
+        pass    # 目录已存在
+    try:
+        names = os.listdir(FRAME_SAVE_DIR)
+        for n in names:
+            if n.startswith("frame_") and n.endswith(".jpg"):
+                try:
+                    v = int(n[6:-4])
+                    if v > frame_seq:
+                        frame_seq = v
+                except ValueError:
+                    pass
+    except Exception:
+        pass
+    print(">>> 存帧调试：目录=%s 起始序号=%d 间隔=%dms"
+          % (FRAME_SAVE_DIR, frame_seq + 1, FRAME_SAVE_MS))
+
+
+def save_frame(img):
+    """每秒把【原始帧】（未画调试框）存成 JPG 到 SD 卡。失败不影响识别主流程。"""
+    global last_save_ms, frame_seq
+    if not FRAME_SAVE_ENABLE:
+        return
+    now = time.ticks_ms()
+    if last_save_ms and time.ticks_diff(now, last_save_ms) < FRAME_SAVE_MS:
+        return
+    last_save_ms = now
+    frame_seq += 1
+    path = "%s/frame_%04d.jpg" % (FRAME_SAVE_DIR, frame_seq)
+    try:
+        img.save(path)
+        print(">>> 存帧 %s" % path)
+    except Exception as e:
+        print(">>> 存帧失败 %s: %s" % (path, e))
 
 
 def find_color(img, key):
@@ -301,12 +351,14 @@ def main():
             # 待命/STOP：不识别、不发旧控制帧，但仍采图显示——上电就能看到画面，不再黑屏
             if DEBUG_MODE:
                 img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
+                save_frame(img)   # ★存原始帧（画框前），待命时也能留图
                 draw_debug(img, {}, "???", 0, 0, 0.0, False)
                 Display.show_image(img)
             time.sleep_ms(5)
             continue
 
         img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
+        save_frame(img)           # ★存原始帧（画框前），颜色真实便于分析蓝色
         dx = dy = deg_x100 = 0
         color = '?'
         state = 8
