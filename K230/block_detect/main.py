@@ -13,9 +13,11 @@ from media.media import MediaManager
 try:
     from . import vision_config as C
     from .vision_logic import VisionSession
+    from .vision_log import VisionLog
 except ImportError:
     import vision_config as C
     from vision_logic import VisionSession
+    from vision_log import VisionLog
 
 def create_hardware():
     pins=FPIOA()
@@ -89,41 +91,69 @@ def draw_sample(img,detections,sample,session):
 
 def main():
     sensor=None
+    log=VisionLog(C.LOG_PATH)
     session=VisionSession()
     rx_text=""
     last_send=last_print=0
     os.exitpoint(os.EXITPOINT_ENABLE)
     try:
         sensor,uart=create_hardware()
+        log.event("READY", "sensor running; UART1 115200; sample interval 250ms")
+        log.flush(force=True)
         while True:
             os.exitpoint()
             now=time.ticks_ms()
             try:data=uart.read()
-            except Exception:data=None
+            except Exception as error:
+                log.event("RX_ERROR", repr(error))
+                data=None
             if data:
                 rx_text+=data.decode("utf-8","ignore")
                 while "\n" in rx_text:
                     line,rx_text=rx_text.split("\n",1)
-                    session.command(line,now)
-                if len(rx_text)>96:rx_text=""  # malformed/missing newline
+                    accepted=session.command(line,now)
+                    log.event("RX", "command=%r accepted=%r sid=%d phase=%d mode=%s" %
+                              (line,accepted,session.session,session.phase,session.mode))
+                if len(rx_text)>96:
+                    log.event("RX_OVERFLOW", repr(rx_text))
+                    rx_text=""
             try:
                 frame=sensor.snapshot(chn=CAM_CHN_ID_0)
-                if frame is None:continue
+                if frame is None:
+                    log.event("CAMERA_EMPTY", "snapshot returned None")
+                    log.flush()
+                    time.sleep_ms(5)
+                    continue
                 img=frame.copy()
-            except Exception:
+            except Exception as error:
+                log.event("CAMERA_ERROR", repr(error))
+                log.flush()
                 time.sleep_ms(5)
                 continue  # no synthetic sample: F407 detects a real stream timeout
             detections=detect_rings(img,session.target) if session.mode=="ring" else detect_blocks(img)
             sample=session.update(detections,now)
+            sent=None
             if time.ticks_diff(now,last_send)>=C.SEND_INTERVAL_MS:
-                try:uart.write(session.encode(sample))
-                except Exception:pass  # F407 owns stream-timeout stopping
+                packet=session.encode(sample)
+                try:
+                    written=uart.write(packet)
+                    sent=packet
+                    if written != len(packet):
+                        log.event("TX_SHORT", "written=%r packet=%r" % (written,packet))
+                except Exception as error:
+                    log.event("TX_ERROR", repr(error))
                 last_send=now
+            log.sample(session,detections,sample,sent)
             if C.DISPLAY_ENABLED:draw_sample(img,detections,sample,session)
             if C.PRINT_INTERVAL_MS and time.ticks_diff(now,last_print)>=C.PRINT_INTERVAL_MS:
                 print(session.encode(sample).decode().strip())
                 last_print=now
+    except Exception as error:
+        log.event("CRASH", repr(error))
+        raise
     finally:
+        log.event("EXIT", "perception stopped")
+        log.flush(force=True)
         if sensor is not None:sensor.stop()
         MediaManager.deinit()
 

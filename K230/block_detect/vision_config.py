@@ -31,5 +31,5 @@ UART_ID, UART_BAUD = 1, 115200
 UART_TX_PIN, UART_RX_PIN = 9, 10
 SEND_INTERVAL_MS = 20
 DISPLAY_ENABLED = True
-# No SD-card writes or per-frame console output in the production loop.
+LOG_PATH = "/sdcard/vision_runtime.log"
 PRINT_INTERVAL_MS = 0
