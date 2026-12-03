@@ -35,8 +35,11 @@
 #include "robot_can.h"
 #if defined(ZDT42_VISION_TARGET)
 #include "block_vision.h"
+#include "mission.h"
 #endif
 #include "debug_uart.h"
+#include "hiwonder_servo.h"
+#include "sg90_gripper.h"
 #include "usart.h"
 #endif
 #include "key.h"
@@ -172,13 +175,22 @@ int main(void)
   RobotCan_Init();
   MX_USART1_UART_Init();
   DebugUart_Init(&huart1);
+  MX_UART5_Init();
+  /* Leave the old PC10/PC11 route passive while its board-level fault is investigated. */
+  HAL_NVIC_DisableIRQ(UART4_IRQn);
+  __HAL_RCC_UART4_CLK_DISABLE();
+  HAL_GPIO_DeInit(GPIOC, GPIO_PIN_10 | GPIO_PIN_11);
+  /* ID8 bus gripper retired; USART6 remains unused. */
+  HiwonderServo_Init(&huart5, NULL);
+  Gripper_Init();
 #endif
 #if defined(ZDT42_VISION_TARGET)
   MX_USART3_UART_Init();   /* 巡线 K230 视觉板 PB10/PB11；USART1 保留给 debug */
   LineFollow_Init(&huart3);
-  LineFollow_Start();
+  LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
   MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3：上电不启用，仅 action14 切入 */
   BlockVision_Init(&huart2);
+  Mission_Init();
 #elif defined(ROBOT_CAN_TARGET)
   /* Commands arrive from the dedicated debug UART or EmberProbe. */
 #elif CHASSIS_BOOT_MODE == 2
@@ -206,20 +218,22 @@ int main(void)
     CAN_Bench_PollQueryComparison();
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
-    /* ★纯巡线固件：上电只跑 K230 循线闭环。手动接管时 vision_enabled=0 让出底盘。
-       物块视觉保留但上电不启用（enabled=false 时 Update 直接返回），
-       只有收到 action14 才切入；退出 action15 回到巡线。 */
+    /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
+       物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
     BlockVision_Update();
+    Mission_Update();
 #endif
     /* Chassis_Update() pumps Zdt42_Poll() and dispatches one motor command
        per slot, so do not call Zdt42_Poll() here as well. */
     Chassis_Update();
 #if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
     RobotCan_Poll();
+    HiwonderServo_Poll();
+    Gripper_Update();
     DebugUart_Poll();
 #endif
 #else

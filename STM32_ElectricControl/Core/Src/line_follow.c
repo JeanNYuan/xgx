@@ -1,6 +1,8 @@
 #include "line_follow.h"
 #include "chassis.h"
 #include "pid.h"
+#include "mission.h"
+#include <stdio.h>
 #include "zdt42_can.h"
 #include <string.h>
 #include <math.h>
@@ -33,7 +35,10 @@ static volatile uint8_t rx_head;
 static volatile uint8_t rx_tail;
 static uint32_t handled_rx_errors;
 
-static uint8_t frame[10]; /* Nine-byte STEER or ten-byte CROSS with CRLF. */
+static bool input_simulated;
+static uint32_t session_id;
+static float line_speed=LINE_SPEED_MM_S;
+static uint8_t frame[64]; /* Nine-byte STEER or ten-byte CROSS with CRLF. */
 static uint8_t frame_size;
 static bool armed;
 static bool run_sent;
@@ -180,6 +185,7 @@ static void OnSteer(uint32_t now)
     {
         /* 带不带十字标志都照常刷新流状态，避免误判断流停机 */
         last_steer_ms = now;
+        line_follow.last_frame_ms = now;
         stream_seen = true;
         valid_sample = true;
         sample_pending = true;
@@ -192,73 +198,30 @@ static void Consume(uint8_t count)
     memmove(frame, frame + count, frame_size);
 }
 
-static void ParseByte(uint8_t byte, uint32_t now)
+static void ParseByte(uint8_t byte,uint32_t now)
 {
-    static const char cross_prefix[] = "$CROSS,";
-    const uint8_t prefix_size = sizeof(cross_prefix) - 1U;
-    frame[frame_size++] = byte;
-    while (frame_size != 0U)
-    {
-        if (frame[0] == 0xAAU)
-        {
-            if ((frame_size >= 2U && frame[1] != 0x55U) || (frame_size >= 3U && frame[2] != 3U))
-            {
-                ++line_follow.bad_frames;
-            }
-            else if (frame_size < STEER_FRAME_SIZE)
-            {
-                return;
-            }
-            else if (FrameCrc(&frame[2], 6U) == frame[8])
-            {
-                if (frame[3] == STEER_CMD)
-                {
-                    OnSteer(now);
-                }
-                Consume(STEER_FRAME_SIZE);
-                continue;
-            }
-            else
-            {
-                ++line_follow.bad_frames;
-            }
-        }
-        else if (frame[0] == '$')
-        {
-            uint8_t compare_size = (frame_size < prefix_size) ? frame_size : prefix_size;
-            if (memcmp(frame, cross_prefix, compare_size) == 0)
-            {
-                if (frame_size <= prefix_size)
-                {
-                    return;
-                }
-                if (frame[prefix_size] >= '0' && frame[prefix_size] <= '9')
-                {
-                    if (frame_size == prefix_size + 1U ||
-                        (frame_size == prefix_size + 2U && frame[prefix_size + 1U] == '\r'))
-                    {
-                        return;
-                    }
-                    uint8_t line_size = prefix_size + 2U;
-                    if (frame[prefix_size + 1U] == '\r')
-                    {
-                        ++line_size;
-                    }
-                    if (frame[line_size - 1U] == '\n')
-                    {
-                        if (run_sent && armed)
-                        {
-                            OnCross();   /* 只计数，不做任何操作 */
-                        }
-                        Consume(line_size);
-                        continue;
-                    }
-                }
-                ++line_follow.bad_frames;
-            }
-        }
-        Consume(1U);
-    }
+ if(frame_size>=sizeof(frame)){frame_size=0;++line_follow.bad_frames;}
+ frame[frame_size++]=byte;
+ while(frame_size){
+  if(frame[0]==0xAAU){
+   if((frame_size>=2&&frame[1]!=0x55)||(frame_size>=3&&frame[2]!=3)){Consume(1);continue;}
+   if(frame_size<STEER_FRAME_SIZE)return;
+   if(FrameCrc(frame+2,6)==frame[8]){if(frame[3]==STEER_CMD&&!input_simulated)OnSteer(now);Consume(STEER_FRAME_SIZE);continue;}
+   ++line_follow.bad_frames;Consume(1);continue;
+  }
+  if(frame[0]=='$'){
+   if(byte!='\n')return;
+   char text[65];memcpy(text,frame,frame_size);text[frame_size]=0;
+   unsigned id,session;char color;int used=0;
+   if(((session_id&&sscanf(text,"$RING,%u,%u,%c%n",&session,&id,&color,&used)==3&&session==session_id)||(!session_id&&sscanf(text,"$RING,%u,%c%n",&id,&color,&used)==2))&&id<=65535U&&(color=='R'||color=='G'||color=='B')&&
+      (strcmp(text+used,"\n")==0||strcmp(text+used,"\r\n")==0)){
+    if(armed&&run_sent&&!input_simulated)Mission_OnRing((uint16_t)id,(uint8_t)color);
+   }else if(strncmp(text,"$CROSS,",7)==0){if(armed&&run_sent)OnCross();}
+   else ++line_follow.bad_frames;
+   frame_size=0;return;
+  }
+  Consume(1);
+ }
 }
 
 void LineFollow_Init(UART_HandleTypeDef *uart)
@@ -277,7 +240,7 @@ void LineFollow_Start(void)
 
     Chassis_Stop();
     armed = true;
-    run_sent = false;
+    run_sent = input_simulated;
     stream_seen = false;
     valid_sample = false;
     sample_pending = false;
@@ -347,7 +310,7 @@ static void ApplySteeringSample(void)
     /* Body twist = forward translation + PID clockwise/counter-clockwise yaw.
        Keep vx independent of steering, with no sideways (vy) correction.
        The chassis mixes both wheel vectors and ramps them continuously. */
-    const ChassisVelocity velocity = {LINE_SPEED_MM_S, 0.0f, omega_filtered};
+    const ChassisVelocity velocity = {line_speed, 0.0f, omega_filtered};
     if (Chassis_SetVelocity(&velocity))
     {
         line_follow.target_vx_mm_s = velocity.vx;
@@ -400,10 +363,13 @@ void LineFollow_Update(void)
     /* 每 RUN_RETRY_MS 无条件重发 $RUN：K230 侧"已在运行，忽略"，重复
        完全安全。这样即使某帧 $RUN 丢了、或 K230 刚重启，也能自动续上，
        不会停在待命态。 */
-    if (now - last_run_ms >= RUN_RETRY_MS)
+    if (!input_simulated && now - last_run_ms >= RUN_RETRY_MS)
     {
         last_run_ms = now;
-        if (SendText("$RUN\n"))
+        char run_command[32];
+        if(session_id) (void)snprintf(run_command,sizeof(run_command),"$RUN,%lu\n",(unsigned long)session_id);
+        else (void)snprintf(run_command,sizeof(run_command),"$RUN\n");
+        if (SendText(run_command))
         {
             run_sent = true;
             ++line_follow.run_tx_frames;
@@ -436,4 +402,25 @@ void LineFollow_Update(void)
         sample_pending = false;
         ApplySteeringSample();
     }
+}
+
+void LineFollow_SetSession(uint32_t session){session_id=session;}
+/* Older K230 firmware ignores STOP and keeps streaming. Discard while paused
+   so the RX ring cannot fill during mechanism teaching or a long action group. */
+void LineFollow_DiscardPausedInput(void){rx_tail=rx_head;frame_size=0;}
+void LineFollow_SetSimulated(bool simulated){input_simulated=simulated;}
+bool LineFollow_SetSpeed(float speed){if(!isfinite(speed)||speed<=0)return false;line_speed=speed;return true;}
+void LineFollow_Pause(void)
+{
+ armed=false;run_sent=false;sample_pending=false;valid_sample=false;ResetSteering();Chassis_Stop();
+ line_follow.target_vx_mm_s=line_follow.target_vy_mm_s=line_follow.target_omega_rad_s=0;
+ line_follow.steer=0;if(line_follow.state!=LINE_FOLLOW_STOPPED)line_follow.state=LINE_FOLLOW_IDLE;
+ if(vision_uart&&!input_simulated)(void)SendText("$STOP\n");
+}
+void LineFollow_Inject(int16_t error,uint8_t flags)
+{
+ if(!input_simulated||error< -320||error>320)return;
+ if(!armed){line_follow.error_px=error;line_follow.flags=flags;line_follow.last_frame_ms=HAL_GetTick();}
+ frame[4]=(uint8_t)(line_follow.seq+1U);frame[5]=(uint8_t)error;frame[6]=(uint8_t)((uint16_t)error>>8);frame[7]=flags;
+ OnSteer(HAL_GetTick());
 }

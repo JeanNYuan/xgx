@@ -1,0 +1,18 @@
+2026-12-02 本轮验证（PC模拟与编译，不代表本轮实机已验证）
+工程：D:\.User\.User\.专业\工创赛\小工训\xgx(7)\xgx\STM32_ElectricControl
+
+修正：移除主控/浏览器固定6000～8400mV硬性禁用，保留电压读取与告警；不修改舵机自身保护，不改变额定供电要求。
+保留：位置与电压反馈过期拦截、运动前使能/位置模式、单次发送、KEY0锁存卸力。
+新增：九设备独立在线/离线、使能/故障/电压提示、速度/位置/扭矩或舵机角度/电压/温度曲线；CSV含单位和时间。
+
+PASS host-test.cjs：原有运动/应答/加速度/解析回归，舵机角度编码、单发、过期/模式/力矩检查；11.83V仅提示而使能可点。
+PASS device-monitor-test.cjs：九设备独立状态、字段新鲜度、离线/断线/复位、30秒曲线缺口、CSV与十分钟容量边界。
+PASS servo-test.c：双串口查询/回显/校验、上电只读、使能、11.83V反馈下不被主控附加门槛阻断、位置命令、发送超时、掉线、KEY0取消队列与卸力。
+PASS uart-test.c：舵机命令分发与状态包，ACK缓存、保留队列、丢失TX中断恢复和失能。
+PASS Edge模拟页面：九张设备卡片、单设备离线计数、舵机曲线单位、电压提示、卸力时使能可用且运动禁用；已查看桌面完整截图。
+PASS Keil ROBOT_CAN：0 Error(s), 0 Warning(s)，已重新生成AXF/HEX/EmberProbe ELF。
+PASS Keil ZDT42_VISION：0 Error(s), 0 Warning(s)，已重新生成AXF/HEX/EmberProbe ELF。
+PASS 本机EmberProbe ELF加载器、AXF/ELF调试数据与Flash内容一致、ELF/HEX逐字节相符：ROBOT_CAN 27256字节；VISION 34536字节。
+
+本轮没有连接串口、操作探针或烧录实物；.bak工程未作修改。请自行烧录MDK-ARM/robot_can/xiaogongxun_robot.elf，旧上位机先断开、Ctrl+F5刷新后再连接。
+完整文件SHA256与固件SHA256见verification.json。注意：.axf原格式不适合当前EmberProbe直接加载，请选构建脚本生成的.elf。

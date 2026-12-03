@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const root=process.argv[2]||String.raw`D:\.User\.User\.专业\.工创赛\小工训\xgx(7)\xgx\STM32_ElectricControl`;
+const M=require(path.join(root,'DebugHost/mission-protocol.js'));
+const oldNames=['取第1块 · 观察位','抓第1块并存A','取第2块 · 观察位','抓第2块并存B','取第3块 · 观察位','抓第3块并保持','手持块 · 放料观察位','放下手持块','取出A并到观察位','放下A物块','取出B并到观察位','放下B物块'];
+const legacy=()=>{const p=M.defaults();delete p.groupUiVersion;p.visibleGroups=12;p.groups.forEach((g,i)=>g.name=oldNames[i]);return p;};
+const fresh=M.defaults();assert.equal(fresh.visibleGroups,4);assert.deepEqual(fresh.groups.slice(0,4).map(g=>g.name),['动作组1','动作组2','动作组3','动作组4']);
+let p=legacy();M.normalizeGroups(p);assert.equal(p.visibleGroups,4);assert.deepEqual(p.groups.map(g=>g.name),fresh.groups.map(g=>g.name));
+p=legacy();p.groups[1].name='我自己命名的B';p.ppr[5]=6400;p.speed=120;p.pprConfirmed=true;
+const step={type:4,duration:1234,timeout:5000};p.groups[7].steps=[step];const wireBefore=Buffer.from(M.step(7,0,step,p)),hashBefore=M.groupHash(p,7);
+M.normalizeGroups(p);assert.equal(p.visibleGroups,8);assert.equal(p.groups[1].name,'我自己命名的B');assert.strictEqual(p.groups[7].steps[0],step);assert.equal(p.ppr[5],6400);assert.equal(p.speed,120);assert(p.pprConfirmed);assert.deepEqual(Buffer.from(M.step(7,0,step,p)),wireBefore);assert.equal(M.groupHash(p,7),hashBefore);
+p.groups[0].name=oldNames[0];const serialized=JSON.stringify(p);M.normalizeGroups(p);assert.equal(JSON.stringify(p),serialized,'Repeated loads must preserve even user-chosen legacy-looking names after migration');
+p=legacy();p.groups[5].name='备用自定义';M.normalizeGroups(p);assert.equal(p.visibleGroups,6);assert.equal(p.groups[5].name,'备用自定义');
+console.log('PASS: four generic defaults; one-time legacy-name migration; preserve custom names, steps, later groups, IDs, wire bytes, hashes, PPR/speed and repeated-load names.');

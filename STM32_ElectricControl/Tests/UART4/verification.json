@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-02",
+  "observation": "User-confirmed PC10-PC11 direct loopback, BusLinker TX/RX removed; tx_frames=10336, rx_bytes=0, received=0, rx_errors=0, tx_errors=0; huart4 BUSY_RX, RxXferCount=1, ErrorCode=0",
+  "target": "UART4_TEST",
+  "phases": [
+    "GPIO PC10 low/high sampled on PC11, 10 rounds",
+    "UART4 polling 0x55 loopback, 20 rounds",
+    "UART4 interrupt RX 0x55, continuous"
+  ],
+  "build": "PASS: 0 errors, 3 existing HAL flash_ex unused Banks warnings",
+  "elf": "PASS: actual EmberProbe 0.9.5 loader, 9224 program bytes match HEX, debug data preserved",
+  "robotMissionElfUnchanged": true,
+  "physicalTest": "User screenshot: gpio_low_ok=0, gpio_high_ok=10, low/high masked IDR=0xC00, poll_tx_ok20/poll_rx_ok0, irq_tx_ok314/irq_rx_ok0/irq_entries0, CR1=0x202C AF=0x8800; isolated fault not proven damaged pin. User chose UART5 workaround.",
+  "files": {
+    "MDK-ARM/uart4_test/uart4_test.hex": "0299027CADE8DCA46E0A3A318AB42BE0DE2007B8402AA412E38EF8647742385A",
+    "Core/Src/uart4_test_main.c": "C449155FB79E08E22EEC70A68521C4005D6E091C85263563729F365885104B9D",
+    "MDK-ARM/uart4_test/uart4_test.elf": "CCB72CDC30B6F992064CFDDB650B22F97C1223379C40738E002872B88EDD5FBA"
+  }
+}

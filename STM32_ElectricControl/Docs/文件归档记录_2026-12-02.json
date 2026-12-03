@@ -1,0 +1,58 @@
+{
+  "launcherTargetsExist": true,
+  "protectedSourceAndFirmwareFiles": 1333,
+  "destination": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "firmwareRebuildRequired": false,
+  "hardwareAccessed": false,
+  "moves": [
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\打开工程调试.cmd",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\打开工程调试.cmd",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\01_打开单机构调试.cmd",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\DebugHost\\历史入口\\01_打开单机构调试.cmd",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\02_打开整车视觉联调.cmd",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\DebugHost\\历史入口\\02_打开整车视觉联调.cmd",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\README.md",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\历史\\xgx7_原外层入口说明_2026-12-02.md",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\交接说明.md",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\交接说明.md",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\交付资料",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\交付资料",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1
+    },
+    {
+      "from": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl.bak",
+      "to": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Archives\\STM32_ElectricControl.bak",
+      "contentVerifiedBeforeEntryPathEdits": true,
+      "fileCount": 1880
+    }
+  ],
+  "protectedContentUnchanged": true,
+  "remainingOutsideProject": [
+    "K230 vision source",
+    "Git repository metadata",
+    ".workbuddy cache and repository .gitignore"
+  ],
+  "date": "2026-12-02"
+}

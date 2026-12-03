@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-# ============ 第二块 K230：物块颜色识别 + 抓取对位（俯视爪夹上方） ============
-# 功能：停车后识别抓取区 3 个圆柱色块（红/黄/蓝），输出
-#   1. 左/中/右工位的颜色顺序（放料顺序依据）
-#   2. 目标工位色块相对机械爪基准点的像素偏差 + 偏角（度）
-#   3. 对位判定：|偏角|<=ALIGN_TOL_DEG 且 |dy|<=DY_TOL_PX 连续 N 帧
-#      → aligned=1 并发一次 GRAB_OK 事件（电控收到才下放爪夹）
-# 串口协议（对位模式=连续流式上报，每帧节流 ~20ms）：
-#   $BLOCKS,<order>,<dx>,<dy>,<deg_x100>,<aligned>,<state>\n
-#     order   = 左中右颜色，如 RGB；? 表示该工位未识别到
-#     dx,dy   = 目标色块相对爪基准点的像素偏差
-#     deg_x100 = 水平偏角×100（atan(dx/F_PX)，正=物块在画面右侧）
-#     aligned = 1=已对准（可下放爪夹） 0=未对准
-#     state   = 0 识别成功 / 9 未识别满 3 块
-#   接收指令：$SLOT,<0/1/2>\n  切换抓取目标工位（左/中/右）
+# ============ 第二块 K230：物块/放料环识别 + 抓取对位（V3 任务协议） ============
+# 功能：按 F407 下发的阶段识别物块或放料环，持续上报相对机械爪准心的偏差与对准状态。
+#   阶段 1~3 取料：找最靠右的未取物块，上报实际颜色（R/G/B）
+#   阶段 4~6 放料：按 target 指定颜色找放料环
+# 串口协议（V3，每 ~20ms 一条）：
+#   接收 $PHASE,<session>,<phase>,<target>\n   phase=1~6，取料 target=?，放料 target=R/G/B
+#          $STOP\n                              暂停输出；同会话恢复不清对准/排除状态
+#   发送 $P,<session>,<phase>,<color>,<dx>,<dy>,<deg_x100>,<aligned>,<state>\n
+#         color  = 实际识别 R/G/B；未找到为 ?（不能照抄 target）
+#         dx,dy  = 目标中心 − 准心(160,120)，右/下为正；deg_x100 = atan(dx/F_PX)*100
+#         aligned= 1/0；state = 1 跟踪 / 2 已对准 / 8 丢失
+#   对准门槛：取料 |dx|<=6 |dy|<=8 |deg|<=300 连续 3 帧；放料 deg<=200 连续 4 帧
+#   ★ dy 上报取反：6 号龙门架电机实际转向与 dy 约定相反（用户实测，F407 不便改）。
+#     这是 V3 原始图像坐标的一处明确偏离；若以后在 F407 统一校准了驱动符号，须同步去掉。
 # =============================================================
 
 # ---- 用户可调参数 ----
@@ -189,16 +189,42 @@ def draw_debug(img, slots, order, dx, dy, deg, aligned):
         img.draw_string(4, 48, "ALIGNED - GRAB!", color=(0, 255, 0), scale=2)
 
 
-def send(order, dx, dy, deg, aligned, state):
-    uart.write(("$BLOCKS,%s,%d,%d,%d,%d,%d\n"
-                % (order, dx, dy, int(deg * 100), 1 if aligned else 0, state)).encode())
+def send(phase, color, dx, dy, deg_x100, aligned, state):
+    """V3 状态上报：$P,<session>,<phase>,<color>,<dx>,<dy>,<deg_x100>,<aligned>,<state>"""
+    if not SESSION:
+        return   # 未收到 PHASE 前不发旧控制帧
+    uart.write(("$P,%d,%d,%s,%d,%d,%d,%d,%d\n"
+                % (SESSION, phase, color, dx, dy, deg_x100, 1 if aligned else 0, state)).encode())
 
 
 rx_buf = ""
 
+# ---- V3 任务状态 ----
+SESSION = 0          # 当前会话（0=未激活，不发 P）
+PHASE = 0            # 当前阶段 1~6
+TARGET = '?'         # 放料目标颜色 R/G/B，取料为 ?
+ACTIVE = False       # 是否处于识别上报状态（STOP 置 False，不清会话/排除）
+taken = set()        # 已取走的颜色（取料阶段排除用）
+locked_color = None  # 当前锁定目标颜色（对准期间不跳目标）
+align_cnt = 0        # 连续对准帧计数
+
+
+def reset_session(session):
+    """新会话：清理识别/排除/对准状态；同会话重复 PHASE 不得调用。"""
+    global SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
+    SESSION = session
+    PHASE = 0
+    TARGET = '?'
+    ACTIVE = False
+    taken.clear()
+    locked_color = None
+    align_cnt = 0
+    print(">>> 物块板新会话 session=%d，状态已清零" % session)
+
+
 def handle_rx():
-    """接收 $SLOT/$TARGET/$MODE 指令"""
-    global rx_buf, GRAB_SLOT, TARGET_COLOR, RING_MODE
+    """接收 V3 $PHASE,<session>,<phase>,<target> 与 $STOP；兼容旧指令忽略。"""
+    global rx_buf, SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
     try:
         data = uart.read()
     except Exception:
@@ -209,127 +235,134 @@ def handle_rx():
     while "\n" in rx_buf:
         line, rx_buf = rx_buf.split("\n", 1)
         line = line.strip()
-        if line.startswith("$SLOT,"):
+        if line.startswith("$PHASE,"):
+            # $PHASE,<session>,<phase>,<target>
+            parts = line.split(",")
+            if len(parts) != 4:
+                continue
             try:
-                s = int(line[6:])
-                if 0 <= s <= 2:
-                    GRAB_SLOT = s
-                    TARGET_COLOR = None      # 工位模式与颜色模式互斥
-                    RING_MODE = False
-                    print("SLOT ->", s)
+                sid = int(parts[1]) & 0xFFFFFFFF
+                ph = int(parts[2])
+                tg = parts[3].upper()
             except ValueError:
-                pass
-        elif line.startswith("$TARGET,"):
-            c = line[8:9].upper()
-            if c in "RGB":
-                TARGET_COLOR = c
-                RING_MODE = False
-                print("TARGET ->", c)
-        elif line.startswith("$MODE,"):
-            m = line[6:].upper()
-            if m == "RING":
-                RING_MODE = True             # 放料：目标=最右未放环，无需再选
-                TARGET_COLOR = None
-                print("MODE -> RING")
-            elif m == "BLOCK":
-                RING_MODE = False
-                print("MODE -> BLOCK")
+                continue
+            if sid == 0 or not (1 <= ph <= 6) or (tg != '?' and tg not in "RGB"):
+                continue
+            if sid != SESSION:
+                reset_session(sid)
+            # 同会话、同 phase、同 target 重复 → 幂等，不清对准/排除
+            if ph != PHASE or tg != TARGET:
+                # 上一取料阶段已对准的颜色，推进到下一阶段时标记为已取走
+                if locked_color is not None and 1 <= PHASE <= 3:
+                    taken.add(locked_color)
+                align_cnt = 0
+                locked_color = None
+                PHASE = ph
+                TARGET = tg
+            ACTIVE = True
+            print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
+        elif line == "$STOP":
+            # V3: STOP 只暂停输出，保留会话/排除/对准，供同会话恢复
+            ACTIVE = False
+            print(">>> STOP 暂停输出（保留 session=%d 状态）" % SESSION)
+
+
+def pick_block(img):
+    """取料 1~3：在未被取走的物块中选最靠右的。返回 (cx, cy, key, blob) 或 None。"""
+    best = None
+    for key in "RGB":
+        if key in taken:
+            continue
+        r = find_color(img, key)
+        if r is None:
+            continue
+        cx, cy, w, h, blob = r
+        if best is None or cx > best[0]:
+            best = (cx, cy, key, blob)
+    return best
 
 
 def main():
     init()
-    global GRAB_SLOT
-    last_order, stable_cnt, sent = "", 0, False
-    align_cnt = 0
-    grab_ok_sent = False
     last_send = 0
     clock = time.clock()
     while True:
         os.exitpoint()
         clock.tick()
         handle_rx()
-        img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
-        order, slots = detect(img)
-        dx = dy = 0
-        deg = 0.0
-        state = 0 if "?" not in order else 9
-        on_target = False
-        if RING_MODE:
-            # 放料模式：按 $TARGET 颜色找对应彩环（红块放红环，颜色即身份）
-            if TARGET_COLOR:
-                rings = find_rings(img, TARGET_COLOR)
-            else:
-                rings = []
-            if not rings:
-                state = 8   # 8 = 该颜色环不在画面/已放置
-            else:
-                rx, ry, _ = rings[-1]
-                dx, dy = int(rx - GRAB_X), int(ry - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                on_target = (abs(deg) <= RING_ALIGN_TOL_DEG
-                             and abs(dy) <= RING_DY_TOL_PX)
-        elif TARGET_COLOR:
-            # 颜色目标模式：全画面按颜色锁定，不依赖工位位置（残缺/出画边缘也跟得住）
-            r = find_color(img, TARGET_COLOR)
-            if r is None:
-                state = 8   # 8 = 目标色不在画面
-            else:
-                _, cx, cy, _, _ = r
-                dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
-        else:
-            # ★抓取模式默认：单块直接对准，多块选最靠右的；不再按 GRAB_SLOT 中工位归属
-            r = find_rightmost_block(img)
-            if r is None:
-                state = 8   # 8 = 画面没有可识别物块
-            else:
-                cx, cy, key, blob = r
-                dx, dy = int(cx - GRAB_X), int(cy - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                on_target = abs(deg) <= ALIGN_TOL_DEG and abs(dy) <= DY_TOL_PX
 
-        # ★ 6号电机（龙门架上下）实际转向与协议 dy 约定相反：K230 侧统一取反后再判定/上报
+        if not SESSION or not ACTIVE:
+            # 待命/STOP：不采图不识别，不发旧控制帧，只留轻量响应
+            time.sleep_ms(5)
+            continue
+
+        img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
+        dx = dy = deg_x100 = 0
+        color = '?'
+        state = 8
+        on_target = False
+
+        if PHASE <= 3:
+            # ---- 取料：找最靠右的未取物块；锁定后不跳色 ----
+            r = pick_block(img)
+            if r is not None:
+                cx, cy, key, blob = r
+                if locked_color is not None and key != locked_color:
+                    r = None   # 目标短暂丢失，优先等原目标回来，不换色冒充对准
+            if r is not None:
+                cx, cy, key, blob = r
+                if locked_color is None:
+                    locked_color = key
+                color = key
+                dx = int(cx - GRAB_X)
+                dy = int(cy - GRAB_Y)
+                deg = math.degrees(math.atan(dx / F_PX))
+                deg_x100 = int(deg * 100)
+                on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
+        else:
+            # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
+            if TARGET in "RGB":
+                rings = find_rings(img, TARGET)
+                if rings:
+                    rx, ry, _ = rings[-1]   # 最右的未放置环
+                    color = TARGET
+                    dx = int(rx - GRAB_X)
+                    dy = int(ry - GRAB_Y)
+                    deg = math.degrees(math.atan(dx / F_PX))
+                    deg_x100 = int(deg * 100)
+                    on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+
+        # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
         dy = -dy
 
-        # ---- 对位判定：连续 N 帧满足才置位，失准即复位并重新武装 GRAB_OK ----
-        hold_n = RING_HOLD_N if RING_MODE else ALIGN_HOLD_N
+        # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
+        hold_n = ALIGN_HOLD_N if PHASE <= 3 else RING_HOLD_N
         if on_target:
             align_cnt += 1
             if align_cnt >= hold_n:
-                aligned = True
-                if not grab_ok_sent:
-                    grab_ok_sent = True
-                    print(">>> GRAB_OK：对准（dx=%d dy=%d deg=%.1f）可下放爪夹" % (dx, dy, deg))
+                state = 2       # 已对准
             else:
-                aligned = False
+                state = 1       # 跟踪中
         else:
             align_cnt = 0
-            aligned = False
-            grab_ok_sent = False
+            state = 8           # 丢失
+            color = '?'
+            dx = dy = deg_x100 = 0
+        aligned = (state == 2)
 
-        # ---- 色序稳定上报一次（放料顺序用）----
-        if order == last_order and "?" not in order:
-            stable_cnt += 1
-            if stable_cnt >= STABLE_N and not sent:
-                sent = True
-                print("ORDER STABLE:", order)
-        else:
-            stable_cnt = 0
-            sent = False
-        last_order = order
-
-        # ---- 流式上报（每帧节流 SEND_MS，电控边移车边看偏差）----
+        # 取料对准且尚未被取走时，记录本阶段锁定的颜色（下一 PHASE 到达后由 handle_rx 清 locked_color，
+        # 这里把它加入 taken 的时刻放在 PHASE 推进时，见 handle_rx 中 PHASE 变化分支）
         now = time.ticks_ms()
         if time.ticks_diff(now, last_send) >= SEND_MS:
-            send(order, dx, dy, deg, aligned, state)
+            send(PHASE, color, dx, dy, deg_x100, aligned, state)
             last_send = now
 
         if DEBUG_MODE:
-            draw_debug(img, slots, order, dx, dy, deg, aligned)
+            order = "".join(detect(img)[0])
+            draw_debug(img, {}, order, dx, dy, deg_x100 / 100.0, aligned)
             Display.show_image(img)
-        print("fps:%.1f order:%s dx:%d dy:%d deg:%.1f aligned:%d"
-              % (clock.fps(), order, dx, dy, deg, 1 if aligned else 0))
+        print("fps:%.1f ph:%d target:%s color:%s dx:%d dy:%d deg:%d aligned:%d state:%d taken:%s"
+              % (clock.fps(), PHASE, TARGET, color, dx, dy, deg_x100, 1 if aligned else 0, state, "".join(sorted(taken))))
 
 
 if __name__ == "__main__":

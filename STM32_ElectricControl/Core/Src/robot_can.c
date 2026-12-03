@@ -2,16 +2,21 @@
 #include "can.h"
 #include "chassis.h"
 #include "dm4310.h"
+#include "hiwonder_servo.h"
+#include "sg90_gripper.h"
 #include "zdt42_can.h"
 #include <math.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
 #include "block_vision.h"
+#include "mission.h"
 #endif
 
 volatile RobotCanCommand robot_can = {
-    .address = 5U, .speed_rpm = 30U, .acceleration = 100U,
-    .gimbal_speed_rad_s = 0.5f
+    .address = 5U, .speed_rpm = 350U, .acceleration = 250U, .position_pulses = 8000,
+    .gimbal_rad = -2.0f, .gimbal_speed_rad_s = 10.0f, .gimbal_acceleration_rad_s2 = 2.0f,
+    .servo_position = 583U, .servo_duration_ms = 10U,
+    .gripper_operation = 2U, .gripper_pulse_us = 1500U, .gripper_duration_ms = 20U
 };
 static bool latched;
 static bool manual_chassis;
@@ -39,22 +44,30 @@ void RobotCan_Init(void)
 #if BLOCK_ONLY_TEST
     robot_can.vision_enabled = 0U;   /* 测试模式：上电不进循线，让出底盘给物块 */
 #else
-    robot_can.vision_enabled = 1U;
+    robot_can.vision_enabled = 1U;   /* 上电自动巡线；Mission 接管时会置 0 */
 #endif
 #endif
 }
 
 void RobotCan_LatchDisable(void)
 {
+#if defined(ZDT42_VISION_TARGET)
+    if(Mission_IsActive()) Mission_Stop(1);
+#endif
     latched = true;
     robot_can.disable_latched = 1U;
     robot_can.request = ROBOT_IDLE;
     Chassis_LatchDisable();
     Dm4310_LatchDisable();
+    HiwonderServo_LatchDisable();
+    Gripper_LatchDisable();
 }
 
 void RobotCan_Poll(void)
 {
+#if defined(ZDT42_VISION_TARGET)
+    if(Mission_IsActive()) manual_chassis=false;
+#endif
     RobotRequest request = robot_can.request;
     robot_can.request = ROBOT_IDLE;
     if (request != ROBOT_IDLE)
@@ -75,6 +88,8 @@ void RobotCan_Poll(void)
                The host sends MANUAL first; direct debugger requests also work. */
             if ((request >= ROBOT_ZDT_ENABLE && request <= ROBOT_DM_DISABLE) ||
                 request == ROBOT_MANUAL_MODE || request == ROBOT_GANTRY_INCREMENT ||
+                (request >= ROBOT_SERVO_MOVE && request <= ROBOT_SERVO_STOP) ||
+                request == ROBOT_SERVO_POSITION_MODE || request == ROBOT_GRIPPER || request == ROBOT_DM_SET_ZERO ||
                 (request == ROBOT_CHASSIS_VELOCITY && robot_can.vision_enabled))
                 TakeManualControl();
             switch (request)
@@ -114,6 +129,30 @@ void RobotCan_Poll(void)
                                                  robot_can.position_pulses, (uint8_t)acc);
                     }
                     break;
+                case ROBOT_GRIPPER:
+                    robot_can.accepted=Gripper_Command(robot_can.gripper_operation,robot_can.gripper_pulse_us,robot_can.gripper_duration_ms);
+                    Dm4310_Poll();return;
+                case ROBOT_SERVO_MOVE:
+                case ROBOT_SERVO_ENABLE:
+                case ROBOT_SERVO_UNLOAD:
+                case ROBOT_SERVO_STOP:
+                case ROBOT_SERVO_READ:
+                case ROBOT_SERVO_POSITION_MODE:
+                    if(address!=7U){robot_can.accepted=-11;Dm4310_Poll();return;}
+                    robot_can.accepted = HiwonderServo_Request(
+                        (HiwonderAction)(request - ROBOT_SERVO_MOVE + HIWONDER_MOVE),
+                        address, robot_can.servo_position, robot_can.servo_duration_ms);
+                    Dm4310_Poll();
+                    return;
+                case ROBOT_DM_ACCELERATION:
+                    robot_can.accepted = Dm4310_SetAcceleration(robot_can.gimbal_acceleration_rad_s2);
+                    Dm4310_Poll(); return;
+                case ROBOT_DM_SET_ZERO:
+                    robot_can.accepted=Dm4310_SetZero();
+#if defined(ZDT42_VISION_TARGET)
+                    if(robot_can.accepted==1)Mission_InvalidateGimbalGroups();
+#endif
+                    Dm4310_Poll();return;
                 case ROBOT_DM_ENABLE: accepted = Dm4310_Enable(); break;
                 case ROBOT_DM_POSITION:
                     accepted = Dm4310_SetPosition(robot_can.gimbal_rad, robot_can.gimbal_speed_rad_s);

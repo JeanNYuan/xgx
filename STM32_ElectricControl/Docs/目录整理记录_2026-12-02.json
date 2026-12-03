@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-02",
+  "folder": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)",
+  "document_moves": [
+    {
+      "original_sha256": "24F3341F506BA66FB13D3BCEDCDC720336E813BAD736F451ADE08CA34B74CD90",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\整车视觉联调与动作组.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\联调\\整车视觉联调与动作组.md"
+    },
+    {
+      "original_sha256": "EB00EA19CB2684A65666B7F7D60D66C0F8814F058DDA953ED690208176095E30",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\视觉侧联调协议V3.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\联调\\视觉侧联调协议V3.md"
+    },
+    {
+      "original_sha256": "EE7CA1B262E9A82D53E7D680BA57D079E5E8AA0F8138EE80F006E6B13A3FE109",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\舵机接线与上位机调试.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\设备\\舵机接线与上位机调试.md"
+    },
+    {
+      "original_sha256": "21B8E931F6D3368CCC1328232698898800889B70857A65BDB41DDA6D03B7C26A",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\ROBOT_CAN调试.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\设备\\ROBOT_CAN调试.md"
+    },
+    {
+      "original_sha256": "5289B2A2C6DA57291C657FD1AE584D3D2FC3DA42F1169140FDFF5BA34D794B5C",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\横移校准与机构调试.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\设备\\横移校准与机构调试.md"
+    },
+    {
+      "original_sha256": "F2B82100EB87AF9E4AC14600BCC772FCCB4E0E8601F26C53326B2AFDB12D263C",
+      "source": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\编译依赖说明.md",
+      "target": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\Docs\\设备\\编译依赖说明.md"
+    }
+  ],
+  "archived_logs": 46,
+  "protected_files_checked": 1484,
+  "Core_Drivers_Keil_ELF_unchanged": true,
+  "navigation_links_checked": 30,
+  "startup_and_debug_configs": "JSON parsed, preLaunchTask labels and mission ELF paths resolved",
+  "delivery_zip": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\交付资料\\给视觉同学_联调资料_20261202.zip",
+  "delivery_zip_sha256": "4df2782fa9ffca87c187dc57980da0691a54191ec7a17b62a4cd9c1a26880cb8",
+  "delivery_members": [
+    "发给视觉同学_实现任务清单.md",
+    "视觉侧联调协议V3.md",
+    "串口联调测试向量.txt",
+    "可直接转发的消息.txt"
+  ],
+  "hardware_operation": false
+}

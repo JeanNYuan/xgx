@@ -1,0 +1,84 @@
+> 当前夹爪为PD15的SG90：800μs夹紧、2000μs松开。统一烧录ROBOT_MISSION，用“打开工程调试.cmd”调全部机构；SG90_TEST仅保留作独立测试。
+
+# XGX STM32F407 当前工程
+
+更新：2026-12-02，统一上位机与独立动作组版本。当前开发目录为本文件所在STM32_ElectricControl；旧电控备份已收进Archives/STM32_ElectricControl.bak，仅供追溯。
+
+## 当前使用入口
+
+在本工程根目录双击 **打开工程调试.cmd**，或VS Code运行任务“打开统一工程调试上位机”。同一页面包含：
+
+- 单机构调试：底盘、5/6龙门架、DM云台、7号转盘、SG90夹爪，八个反馈设备及SG90本地PWM状态、曲线和CSV。
+- 动作组调试：示教、保存/导入/导出、单步、预演和运行当前动作组。
+- 页面顶部共用“开始/继续循迹”“暂停循迹”，只连接一次USART1串口。
+
+旧mission.html及DebugHost/历史入口中的兼容脚本会进入同一页面。当前先调通循迹和几套动作组；色环、物块库存及完整取放流程留待下一阶段。
+
+## 编译与烧录
+
+1. VS Code打开[xgx.code-workspace](xgx.code-workspace)，Ctrl+Shift+B → ROBOT_MISSION。
+2. 构建成功后，EmberProbe选择 **MDK-ARM/robot_mission/xiaogongxun_mission.elf** 烧录并运行；监视变量也使用此ELF。
+3. 上位机断开串口后Ctrl+F5刷新，再连接设备；核对运行固件ROBOT_MISSION与持续增加的设备时间。
+
+本次修改包含F407逻辑，必须重新烧录本次固件。上电待命，点击开始才循迹，不自动执行动作组。
+
+| Target | ELF输出 | 用途 |
+|---|---|---|
+| ROBOT_MISSION | MDK-ARM/robot_mission/xiaogongxun_mission.elf | 当前推荐：循迹＋独立动作组＋全部单机构调试 |
+| ROBOT_CAN | MDK-ARM/robot_can/xiaogongxun_robot.elf | 仅单机构调试；不支持本次独立动作组入口 |
+| ZDT42_VISION | MDK-ARM/zdt42_vision/xiaogongxun_vision.elf | 旧独立循迹，可能上电进入循迹 |
+| ZDT42_CAN1 | MDK-ARM/zdt42_can1/xiaogongxun_zdt42.elf | 底盘自检，调试前核对main中的配置 |
+| CAN_TEST_16M / xiaogongxun | 各自MDK-ARM子目录 | CAN发帧测试 |
+
+## 当前动作组流程
+
+**开始循迹 → 暂停 → 示教/运行当前组 → 完成后保持停车 → 手动继续循迹。** 点击运行或预演时，F407也会自动暂停循迹。只需配置当前组，不必填满12组；只有组内用到的机构需要就绪。
+
+初始显示6组，可扩展至12组，每组最多16步。龙门架位置采用绝对脉冲，需先确认每转脉冲数；云台用rad，舵机用角度。示教读取实时反馈，不虚构抓取位置。每次运行会下发当前组并核对设备RAM摘要。浏览器草稿不等于设备Flash：断电后重新下发，重要动作请导出JSON。
+
+SG90夹爪步骤按设定时间完成，没有角度/力矩反馈，可追加人工确认。停止动作组保留夹持PWM；KEY0/全部失能关闭PWM并锁存，需复位恢复。
+
+## 接线
+
+- USART1 PB6 TX、PB7 RX，115200 8N1：USB-TTL TX接PB7，RX接PB6，GND共地，3.3V逻辑。
+- USART3 PB10 TX、PB11 RX：循迹K230；USART2 PA2 TX、PA3 RX：夹爪视觉，后续对接。
+- CAN1 PA12 TX、PA11 RX，1Mbps：1右后、2右前、3左前、4左后、5/6龙门架。
+- CAN2 PB13 TX、PB12 RX，1Mbps：DM4310 ID1，位置速度模式。
+- UART4 PC10/PC11：ID7 HX-06L转盘；PD15 / TIM4_CH4：SG90夹爪（800μs夹紧，2000μs松开）。USART6 PC6/PC7暂空闲。
+
+现有K230的普通$RUN和9字节循迹帧仍可使用。当前K230会忽略$STOP；F407暂停后不执行循迹帧，并持续清理暂停期间输入，恢复时取新帧。当前独立循迹忽略色环事件，不要求先改V3完整流程协议。
+
+## 文档与验证
+
+- [统一上位机和动作组操作](Docs/联调/统一上位机与动作组调试.md)
+- [单机构操作](Docs/设备/ROBOT_CAN调试.md)、[舵机接线](Docs/设备/舵机接线与上位机调试.md)、[编译依赖](Docs/设备/编译依赖说明.md)
+- Docs/联调中的V3视觉协议、完整取放说明及视觉交付包是下一阶段预案，当前不作为调试前置要求。
+- Tests/UnifiedHost记录本次浏览器模拟、协议、原生C测试及固件构建结果；没有代替实车动作验证。
+
+Core/Drivers为源码与库；MDK-ARM保留Keil工程和各Target输出；DebugHost是统一本地上位机；Docs/历史与Logs/历史构建供追溯。目录、引脚、轮序、CAN协议和既有EmberProbe探针配置保持原位。
+
+## 文件统一存放
+
+电控源码、Keil工程、固件、上位机、启动脚本和资料统一放在本工程目录。
+
+| 位置 | 内容 |
+|---|---|
+| 打开工程调试.cmd | 日常上位机唯一推荐入口 |
+| xgx.code-workspace / .vscode | VS Code、编译、EmberProbe配置 |
+| Core / Drivers / MDK-ARM | 源码、库、Keil工程与固件 |
+| DebugHost | 统一上位机；历史入口子目录保留旧脚本 |
+| Docs/交接说明.md | 当前交接与使用入口 |
+| Docs/交付资料 | 视觉协议交付压缩包（后续阶段预案） |
+| Archives/STM32_ElectricControl.bak | 旧电控工程备份；不是当前开发和烧录目录 |
+
+K230视觉源码仍独立保留在同级K230目录；Git和工具元数据保持原位。本次只整理文件与入口，没有修改Core/Drivers/Keil配置或固件，无需仅为整理目录重新烧录。
+
+## SG90独立PWM测试
+
+PD15使用TIM4_CH4。编译SG90_TEST，EmberProbe烧录 **MDK-ARM/sg90_test/sg90_test.elf** 并运行，打开工程根目录“打开SG90测试.cmd”。USART1 PB6/PB7、115200 8N1。支持脉宽、频率和目标角度调节；上电默认不输出。详见[接线与测试操作](Docs/设备/SG90测试.md)。
+
+这是独立测试固件，测试后烧录ROBOT_MISSION回到整车联调。SG90用外部约5V供电并与板子共地，不能接12V。
+
+## 当前夹爪更新
+
+SG90已接入整车ROBOT_MISSION与ROBOT_CAN：PD15 / TIM4_CH4，50Hz，800μs夹紧、2000μs松开；原8号总线夹爪停用。使用统一上位机的“SG90夹爪”标签和动作组type5步骤。详见[SG90整车调试](Docs/设备/SG90夹爪整车调试.md)。当前调全部机构请烧ROBOT_MISSION，不用SG90_TEST。

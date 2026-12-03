@@ -196,7 +196,7 @@
             }
         },
         {
-            "label": "打开串口上位机",
+            "label": "打开统一工程调试上位机",
             "type": "process",
             "command": "powershell.exe",
             "args": [
@@ -208,6 +208,101 @@
                 "${workspaceFolder}/.vscode/open-debug-host.ps1"
             ],
             "problemMatcher": []
+        },
+        {
+            "label": "Keil: build ROBOT_MISSION",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/build-keil.ps1",
+                "-Target",
+                "ROBOT_MISSION"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "runOptions": {
+                "instanceLimit": 1
+            }
+        },
+        {
+            "label": "Keil: build SG90_TEST",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/build-keil.ps1",
+                "-Target",
+                "SG90_TEST"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "runOptions": {
+                "instanceLimit": 1
+            }
+        },
+        {
+            "label": "打开SG90测试上位机",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/open-sg90-host.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Keil: build UART4_TEST",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/build-keil.ps1",
+                "-Target",
+                "UART4_TEST"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "runOptions": {
+                "instanceLimit": 1
+            }
         }
     ],
     "inputs": [
@@ -216,13 +311,16 @@
             "type": "pickString",
             "description": "选择要编译的固件",
             "options": [
+                "ROBOT_MISSION",
                 "ROBOT_CAN",
                 "ZDT42_VISION",
                 "ZDT42_CAN1",
                 "CAN_TEST_16M",
-                "xiaogongxun"
+                "xiaogongxun",
+                "SG90_TEST",
+                "UART4_TEST"
             ],
-            "default": "ROBOT_CAN"
+            "default": "ROBOT_MISSION"
         }
     ]
 }

@@ -1,0 +1,12 @@
+2026-12-02 统一上位机与独立动作组
+
+已通过：正式工程Mission协议与原生C回归；Hiwonder原有串口、舵机、九设备状态/曲线回归；实际统一页面的无硬件浏览器模拟。
+已确认：一个串口连接、当前组独立下发及RAM摘要核对、示教、动作组执行前暂停循迹、组完成后保持停车、手动继续、心跳和停止取消后续运行。
+已检查：现有K230忽略STOP时，F407暂停期间持续清理RX，不运行循迹解析或产生运动；恢复使用新帧。
+已编译：ROBOT_MISSION、ROBOT_CAN、ZDT42_VISION均0错误0警告。
+已校验：ROBOT_MISSION规范ELF可被实际EmberProbe 0.9.5解析，46768字节程序镜像与HEX一致，保留原数据和调试信息。
+未执行：实际探针连接、烧录、串口控制或实车动作。截图使用模拟反馈，不是实机回读。
+
+当前烧录：MDK-ARM/robot_mission/xiaogongxun_mission.elf。
+当前操作：打开工程调试.cmd → 连接一次 → 单机构/动作组切换。先循迹，暂停后调动作组，完成后手动继续；色环留待后续。
+Tests/Mission旧verification.json是前一完整流程版本快照；当前文件摘要以Tests/UnifiedHost/verification.json为准。

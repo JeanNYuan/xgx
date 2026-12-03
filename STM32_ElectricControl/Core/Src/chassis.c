@@ -5,7 +5,7 @@
 
 ChassisStrafeTrim chassis_strafe_trim[2] = {{{1,1,1,1,0,0}},{{1,1,1,1,0,0}}};
 uint32_t chassis_trim_revision;
-float chassis_motion_config[6] = {0,0,0,0,300.0f,0};
+float chassis_motion_config[6] = {0,0,0,0,600.0f,0};
 bool Chassis_SetMotionConfig(const float value[6])
 {
     for (unsigned i=0; i<6; ++i) if (!isfinite(value[i])) return false;

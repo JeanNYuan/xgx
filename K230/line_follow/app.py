@@ -16,11 +16,13 @@
 #                            + flags u8(bit0=十字事件 bit1=丢线)
 #   发送 0x2F PONG   收到 0x3F PING 立即回（调试用）
 #   接收 0x20 CTRL   1=暂停输出 2=恢复 3=重载标定
-# ★★ 主控触发式（2026-11-26）：默认待命不跑、不采图、不发 STEER ★★
-#   主控→K230: 文本 `$RUN\n` = 开始/继续寻线；`$STOP\n` = 停机待命
-#   K230→主控: 文本 `$CROSS,<n>\n` = 十字事件(连续检测 0.2 秒确认)，
-#              发完自动停机待命(交主控+物块板接管)；其余时间发 0x22 STEER
-#   ★ 阶段1~3(拿物块)期间主控不发 $RUN，循线板保持待命，不参与
+# ★★ 主控触发式 + V3 会话（2026-12-02）：默认待命不跑、不采图、不发 STEER ★★
+#   主控→K230: 文本 `$RUN\n`(旧版兼容) 或 `$RUN,<session>\n`(V3)；
+#              `$STOP\n` = 暂停输出(同会话恢复后色环 ID 继续递增)
+#   K230→主控: 0x22 STEER 每 20ms (error_px + flags)，
+#              另发文本 `$RING,<session>,<event_id>,<color>\n` = 路线色环事件
+#   ★ session 变化才清理色环检测/去重状态；同 session 重复 RUN 幂等
+#   ★ 检测到色环后继续发循线误差，不自行停机；第2/4个环由 F407 决定接管
 # GUI = 我们 v7.1 的 BaseApp 外壳：launcher 图标 + 触摸返回 + 崩溃弹窗(error_log.txt)
 # ============================================================
 import lvgl as lv
@@ -104,9 +106,29 @@ CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
 
-# ---- 主控触发式启停（文本指令）----
-# $RUN 开始/继续寻线；$STOP 停机待命。默认待命。
+# ---- 主控触发式启停 + V3 会话（文本指令）----
+# $RUN / $RUN,<session> 开始或继续寻线；$STOP 暂停输出。默认待命。
+# 同 session 重复 RUN 幂等；新 session 清理色环检测状态。
 RUN_TEXT_BUF = ""            # 文本指令接收缓冲（与 AA55 二进制流分开处理）
+SESSION = 0                  # 当前会话号（0=旧版无会话模式）
+
+# ---- V3 路线色环检测参数（降采样 RGB 扫描，640x480 基准）----
+RING_SCAN_STEP = 8           # 像素采样步长（越大越快、越小越灵敏）
+RING_ROI_BASE = (0, 100, 640, 260)   # 触发 ROI：画面中上部（循线 ROI 在底部，避让）
+RING_MIN_PX = 24             # 同色采样点下限（色环最小可见面积）
+RING_STABLE_MS = 200         # 稳定保持 200ms 才确认新环
+RING_RESEND_MS = 100         # 同一实体重发间隔
+RING_REARM_MS = 500          # 离开触发区后重新武装延时
+RING_CHROMA = 35             # 颜色通道差阈值（区分彩色 vs 灰度/白色）
+
+# 色环检测器状态（session 变化时整体清零）
+ring_event_id = 0            # 下一个要分配的色环事件号（uint16 回绕）
+ring_candidate = None        # 当前稳定候选颜色
+ring_candidate_ms = 0
+ring_latched = False         # 当前是否有已锁定的实体（继续发同 ID）
+ring_latched_color = None
+ring_last_tx_ms = 0
+ring_last_seen_ms = 0        # 上次检测到色环的时刻，用于离开重武装
 
 
 # =====================================================
@@ -292,6 +314,118 @@ def fit_virtual_error(history_buffer):
         total_weight += weight
 
     return weighted_sum // total_weight
+
+
+# =====================================================
+# V3 路线色环检测（降采样 RGB 扫描，返回稳定颜色 R/G/B 或 None）
+# =====================================================
+def ring_color_at(r, g, b):
+    """按 RGB 通道差判彩色（LAB 在降采样字节流上不可用，这里用 RGB 近似）。
+    返回 'R'/'G'/'B' 或 None。色环为饱和色，灰度赛道/黑线/白底都不命中。"""
+    mx = max(r, g, b)
+    if mx < 90:
+        return None
+    mn = min(r, g, b)
+    if mx - mn < RING_CHROMA:
+        return None
+    if r == mx and r - g >= RING_CHROMA and r - b >= RING_CHROMA:
+        return "R"
+    if g == mx and g - r >= RING_CHROMA and g - b >= RING_CHROMA:
+        return "G"
+    if b == mx and b - r >= RING_CHROMA and b - g >= RING_CHROMA:
+        return "B"
+    return None
+
+
+def detect_ring_color(img, cam_w, cam_h, layout):
+    """扫描触发 ROI，返回像素数最多的颜色（R/G/B）或 None。
+    只返回颜色不定位：色环事件只需颜色+ID，坐标由稳定/去重状态机处理。"""
+    sx = cam_w / BASE_WIDTH
+    sy = cam_h / BASE_HEIGHT
+    rx, ry, rw, rh = RING_ROI_BASE
+    x0 = max(0, min(cam_w - 1, int(rx * sx)))
+    y0 = max(0, min(cam_h - 1, int(ry * sy)))
+    x1 = max(x0 + 1, min(cam_w, int((rx + rw) * sx)))
+    y1 = max(y0 + 1, min(cam_h, int((ry + rh) * sy)))
+    counts = {"R": 0, "G": 0, "B": 0}
+    step = RING_SCAN_STEP
+    if layout == 0:              # img[c, y, x]
+        for yy in range(y0, y1, step):
+            for xx in range(x0, x1, step):
+                c = ring_color_at(img[0, yy, xx], img[1, yy, xx], img[2, yy, xx])
+                if c is not None:
+                    counts[c] += 1
+    else:                        # img[y, x, c]
+        for yy in range(y0, y1, step):
+            for xx in range(x0, x1, step):
+                c = ring_color_at(img[yy, xx, 0], img[yy, xx, 1], img[yy, xx, 2])
+                if c is not None:
+                    counts[c] += 1
+    best = max(counts, key=lambda k: counts[k])
+    return best if counts[best] >= RING_MIN_PX else None
+
+
+def reset_ring_session(session):
+    """新 session：清理色环检测/去重/ID 状态。"""
+    global SESSION, ring_event_id, ring_candidate, ring_candidate_ms
+    global ring_latched, ring_latched_color, ring_last_tx_ms, ring_last_seen_ms
+    SESSION = session
+    ring_event_id = 0
+    ring_candidate = None
+    ring_candidate_ms = 0
+    ring_latched = False
+    ring_latched_color = None
+    ring_last_tx_ms = 0
+    ring_last_seen_ms = 0
+    print(">>> 新会话 session=%d，色环状态已清零" % session)
+
+
+def send_ring(event_id, color):
+    """上报路线色环事件：$RING,<session>,<event_id>,<color>\\n"""
+    if not SESSION:
+        return                   # 旧版无会话模式不发 RING
+    try:
+        uart.write(("$RING,%d,%d,%s\n" % (SESSION, event_id & 0xFFFF, color)).encode())
+    except Exception:
+        pass
+
+
+def update_ring_detector(detected, now_ms):
+    """色环状态机：稳定 200ms 确认新实体、同实体每 100ms 重发同 ID、
+    离开 500ms 后重新武装。返还是否刚分配了新事件（仅用于日志）。"""
+    global ring_candidate, ring_candidate_ms, ring_latched, ring_latched_color
+    global ring_last_tx_ms, ring_last_seen_ms, ring_event_id
+    if detected is None:
+        if ring_last_seen_ms and time.ticks_diff(now_ms, ring_last_seen_ms) >= RING_REARM_MS:
+            ring_latched = False
+            ring_latched_color = None
+            ring_candidate = None
+        return False
+    ring_last_seen_ms = now_ms
+    # 同一实体持续可见：继续重发同 ID（颜色一致）
+    if ring_latched and detected == ring_latched_color:
+        if time.ticks_diff(now_ms, ring_last_tx_ms) >= RING_RESEND_MS:
+            send_ring(ring_event_id, ring_latched_color)
+            ring_last_tx_ms = now_ms
+        return False
+    # 候选颜色变化（新实体或颜色抖动）：重新计时稳定窗口
+    if ring_candidate != detected:
+        ring_candidate = detected
+        ring_candidate_ms = now_ms
+        ring_latched = False
+        return False
+    if time.ticks_diff(now_ms, ring_candidate_ms) < RING_STABLE_MS:
+        return False
+    # 稳定够 200ms：分配新事件 ID 并锁存
+    if ring_latched:
+        return False
+    ring_event_id = (ring_event_id + 1) & 0xFFFF
+    ring_latched = True
+    ring_latched_color = detected
+    ring_last_tx_ms = now_ms
+    send_ring(ring_event_id, detected)
+    print(">>> 路线色环 #%d 颜色=%s" % (ring_event_id, detected))
+    return True
 
 
 # =====================================================
@@ -904,16 +1038,25 @@ def run_refcar(pl, uart, proto):
                     while "\n" in RUN_TEXT_BUF:
                         ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
                         ln = ln.strip()
-                        if ln == "$RUN":
+                        if ln == "$RUN" or ln.startswith("$RUN,"):
+                            # V3: $RUN,<session>；旧版纯 $RUN 也兼容（session=0）
+                            new_session = 0
+                            if ln != "$RUN":
+                                try:
+                                    new_session = int(ln.split(",")[1]) & 0xFFFFFFFF
+                                except (ValueError, IndexError):
+                                    new_session = 0
+                            if new_session and new_session != SESSION:
+                                reset_ring_session(new_session)
                             running = True
                             cross_armed = True
                             cross_start_ms = 0
                             cross_rearm = 0
-                            print(">>> $RUN 开始寻线 (已报十字 %d)" % cross_count)
+                            print(">>> $RUN 开始寻线 session=%d (已报十字 %d)" % (SESSION, cross_count))
                         elif ln == "$STOP":
-                            # ★忽略 $STOP：纯巡线模式不允许任何指令让车停，
-                            #   串口误码可能把帧解成 $STOP 导致 K230 停发→F407 2s 后停车
-                            print(">>> $STOP 收到但忽略（纯巡线模式）")
+                            # V3: STOP 暂停输出；同会话恢复后色环 ID 继续递增，不清理会话
+                            running = False
+                            print(">>> $STOP 暂停输出（session=%d，保留色环状态）" % SESSION)
                 time.sleep_ms(5)
                 continue
 
@@ -928,10 +1071,19 @@ def run_refcar(pl, uart, proto):
                 while "\n" in RUN_TEXT_BUF:
                     ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
                     ln = ln.strip()
-                    if ln == "$STOP":
-                        print(">>> $STOP 收到但忽略（纯巡线模式）")
-                    elif ln == "$RUN":
-                        print(">>> $RUN (已在运行，忽略)")
+                    if ln == "$RUN" or ln.startswith("$RUN,"):
+                        new_session = 0
+                        if ln != "$RUN":
+                            try:
+                                new_session = int(ln.split(",")[1]) & 0xFFFFFFFF
+                            except (ValueError, IndexError):
+                                new_session = 0
+                        if new_session and new_session != SESSION:
+                            reset_ring_session(new_session)
+                        print(">>> $RUN (已在运行，session=%d)" % SESSION)
+                    elif ln == "$STOP":
+                        running = False
+                        print(">>> $STOP 暂停输出（保留 session=%d 色环状态）" % SESSION)
                 for cmd, payload in proto.feed(rx):
                     if cmd == 0x20 and len(payload) >= 1:
                         if payload[0] == 1:
@@ -1033,10 +1185,19 @@ def run_refcar(pl, uart, proto):
                         send_error = 0
                         line_state["error"] = 0
 
+            now_ms = time.ticks_ms()
+
+            # -----------------------------
+            # 2.5 V3 路线色环检测（降采样 RGB + 稳定/去重状态机）
+            #     检出色环不影响循线：error_px 照常发，是否停车由 F407 决定。
+            # -----------------------------
+            if SESSION:
+                detected_ring = detect_ring_color(img, cam_w, cam_h, layout)
+                update_ring_detector(detected_ring, now_ms)
+
             # -----------------------------
             # 3. 十字事件状态机（每个十字只报一次，事件保持 300ms）
             # -----------------------------
-            now_ms = time.ticks_ms()
             if IGNORE_CROSS:
                 # ★第一步：彻底忽略十字——不清零 cross_rearm、不 self-stop，
                 #   不报 $CROSS，flags.bit0 也不置位。管它有没有横杠都照常跑。

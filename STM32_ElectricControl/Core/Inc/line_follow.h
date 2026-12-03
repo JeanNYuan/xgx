@@ -35,6 +35,7 @@ typedef struct
     uint32_t pid_dt_ms;     /* Interval used by PID, zero for the first sample. */
     /* Last accepted vision twist before the chassis wheel acceleration ramp. */
     float target_vx_mm_s, target_vy_mm_s, target_omega_rad_s;
+    uint32_t last_frame_ms;
     uint32_t command_errors;
 } LineFollowStatus;
 
@@ -46,6 +47,12 @@ void LineFollow_UartError(UART_HandleTypeDef *uart);
 void LineFollow_Init(UART_HandleTypeDef *uart);
 /* Start a new run after initialization or after completing a crossing task. */
 void LineFollow_Start(void);
+void LineFollow_Pause(void);
+void LineFollow_DiscardPausedInput(void);
+bool LineFollow_SetSpeed(float mm_s);
+void LineFollow_SetSimulated(bool simulated);
+void LineFollow_SetSession(uint32_t session);
+void LineFollow_Inject(int16_t error_px, uint8_t flags);
 void LineFollow_Stop(void);
 void LineFollow_Update(void);
 

@@ -1,0 +1,17 @@
+{
+  "Core/Inc/sg90_gripper.h": "9eb462047debf37c3f3d85afad595c758d0e093affb3cdb253af5b952ca29561",
+  "Core/Src/robot_can.c": "aa1beb053bbd1eae9a6c120eebef03e44777500dc5961727c4bdd9a28177f12c",
+  "DebugHost/gripper.js": "3fd193d4183515e1f3c0701b7d49b014b19c31656bd83181ddc4fb598e043d51",
+  "DebugHost/action-groups.js": "ad0af232ef22884bbdd89dcac079b33c3be14caee2e10fb6ef4824904a6262b3",
+  "DebugHost/debug-defaults.js": "9a91abbd330b8b8afa643c1b4188719a406a0edd12d4ef8a38f8b5f5cde3a6ce",
+  "DebugHost/index.html": "a4701ccd0690743249ec4ff47fa296d3920bd3dd0a8d152f4cc21296120ce812",
+  "README.md": "d3792eea09a98ebbb39dc5fa2a89476ddb97cdda1fc009a83c5f480e424afb24",
+  "Docs/交接说明.md": "f95056fbaeeecdc0bdfcb300981e09ced3cef9983f77484c1e402c27d4f5f9ab",
+  "Docs/联调/统一上位机与动作组调试.md": "62beb49ffdb60942b0ece61e036072f54e33013e8b0869ac5a216bc46be1bf07",
+  "Docs/设备/SG90夹爪整车调试.md": "3111b8f110c7e60d48d949135666d05fcd7a8fd61742ccb37d80a8e9aa1ef6e3",
+  "Docs/设备/默认参数与云台零点.md": "f7ccb5cd966c9e82ea234e01cf7a24c9cbc565e5b997edbfc4ef8b4a9cedd73a",
+  "Tests/Gripper/driver-test.c": "4fc0d3ba29b4be43d23af2ad3820fa3d3488492af1522a8681f7f227e1856232",
+  "Tests/DefaultsZero/host-defaults-test.cjs": "2155f53fb55a191654367e1cb5bede0532ca56721abad960d5165e471d31e9c2",
+  "Tests/Hiwonder/host-test.cjs": "5f907bd34fa44586d59eb2c394e1ceb1195b1454b39af5c570eab1bf4593ea6f",
+  "Tests/UnifiedHost/browser-fixture.js": "7efbb38b6aebb1c9ee2f5470549cbf839101530ac5419d067e989fe4a4d75760"
+}

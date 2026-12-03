@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-02",
+  "recorded_utc": "2026-12-02T14:53:23.879625+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "default_acceleration_rad_s2": 2,
+  "configuration": "Global RAM parameter; reset restores 2; user editable from host only when stopped",
+  "tests": {
+    "DmTrajectory": "PASS: real profile and CAN source; triangular/trapezoidal; 160 paths; bounds; retarget; exact end; timing wrap; cancellation and queued TX abort",
+    "MotionHost": "PASS: action31/0x26 framing; ACK versus revised RAM readback; stale/active guards; precision; edit preservation; timeout; curves/CSV sources",
+    "Mission": "PASS: actual group runtime; completed trajectory plus stable actual feedback required; aborted trajectory stops group; stop holds current feedback; existing line/group regressions",
+    "Hiwonder": "PASS: host/servo/device monitor/UART native regressions including new command and motion status packet",
+    "DefaultsZero": "PASS: existing supplied defaults and zero/save/disable safeguards with new planner",
+    "Browser": "PASS: real unified page, mocked serial; acceleration apply/readback, group workflow, no auto-resume, motion button state, reference curves and CSV",
+    "EmberProbe095": {
+      "elfParser": "passed",
+      "programBytes": 55168,
+      "hexMatches": true,
+      "originalProgramAndDebugBytesPreserved": true
+    }
+  },
+  "hardware_operations": {
+    "probe_connected": false,
+    "flashed": false,
+    "serial_connected": false,
+    "motor_moved": false
+  },
+  "limits": [
+    "Reference trajectory is acceleration limited; physical tracking depends on the motor controller and load.",
+    "Retarget while moving brakes to rest first; speed can exceed a newly lowered cap during braking.",
+    "Group timeouts must include acceleration/deceleration and physical settling.",
+    "Preview uses simulated feedback."
+  ],
+  "sha256": {
+    "Core\\Inc\\dm4310.h": "7ed8b19518e36ef104b9d0e4a49c1485b07f40b08e5d2fc8065733157d090c77",
+    "Core\\Inc\\dm_trajectory.h": "ecb507620dc6a29100482a4c6270633fa6651fb67a0ddb567667bde7798ecef5",
+    "Core\\Inc\\robot_can.h": "89649db36655d1daaf9fe06b26e4588563121d787a71f537cdc2a1203dbd20a2",
+    "Core\\Src\\debug_uart.c": "d32b32f7ba4e07c09152e173e0a7423b18e19332166844209b2e4b40a3fdeaf2",
+    "Core\\Src\\dm4310.c": "2e8cda1a186c86fa1914629569aac14479604de1d67b10441a254f4c0a6fcd77",
+    "Core\\Src\\dm_trajectory.c": "1f04601e13c7ee4a66610a039f647c95fd9ed29c3b89b1bff39a6c53f9985dd9",
+    "Core\\Src\\mission.c": "b79165b90e2feb89724aa388df9055b6f9944e0388ae43e85b2e8a76c262a736",
+    "Core\\Src\\robot_can.c": "aa1beb053bbd1eae9a6c120eebef03e44777500dc5961727c4bdd9a28177f12c",
+    "DebugHost\\action-groups.js": "ad0af232ef22884bbdd89dcac079b33c3be14caee2e10fb6ef4824904a6262b3",
+    "DebugHost\\app.js": "f802ce4140aa935053aea8379e85afaf3d75927ebe512e5a13b31ecbecad6884",
+    "DebugHost\\debug-defaults.js": "9a91abbd330b8b8afa643c1b4188719a406a0edd12d4ef8a38f8b5f5cde3a6ce",
+    "DebugHost\\device-monitor.js": "6276d886632d975f2ac653259430655880d174b8219790755ffb5f7e66a53284",
+    "DebugHost\\dm-motion.js": "deaa0c6f1a2f235ad915f2887f1beb4873320a3001ae1dbc719f98f88db4afef",
+    "DebugHost\\index.html": "a4701ccd0690743249ec4ff47fa296d3920bd3dd0a8d152f4cc21296120ce812",
+    "DebugHost\\protocol.js": "75ccf9aa564c7bb887e6da44b02ab43b3716f90481fb33433167ebdfcc9920fe",
+    "DebugHost\\style.css": "6d1f0c778cb96fa4421c1bd2851da1d228e0067652ed2c4c0b72f0135e6dec91",
+    "Docs/交接说明.md": "f95056fbaeeecdc0bdfcb300981e09ced3cef9983f77484c1e402c27d4f5f9ab",
+    "Docs/联调/统一上位机与动作组调试.md": "62beb49ffdb60942b0ece61e036072f54e33013e8b0869ac5a216bc46be1bf07",
+    "Docs/设备/云台加速度规划.md": "707c0f4fe953eaf3e541048002dff3d953774e726baf6f3656f12f151b5adec1",
+    "Docs/设备/默认参数与云台零点.md": "f7ccb5cd966c9e82ea234e01cf7a24c9cbc565e5b997edbfc4ef8b4a9cedd73a",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "896e76ba7f049e83f2800f28dc0c27e01c6e577956d133be381f05957b479d89",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "c162fc860a8f602b8ca8dc1c73e2d367856499d87368359dcab4dd41d44e3844",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "2dd50d4eadc5fc378deab1fa273e26321ebbeaad49c5f86b1721e405a21c123f",
+    "MDK-ARM\\xiaogongxun.uvprojx": "3e6bc67fa71f72da8fc7c6ebb9ffcba676006db83b52552c4c5110390c2b0727",
+    "README.md": "d3792eea09a98ebbb39dc5fa2a89476ddb97cdda1fc009a83c5f480e424afb24",
+    "Tests/DefaultsZero/验证结果.txt": "ac101ad813c9a99d496f5d0053ea5fe56b516833c7ce0919817c634c1dd137c6",
+    "Tests/UnifiedHost/验证结果.txt": "2a72c0bb3cbd78e721a5664fca42644f576f7eee0bdd5ed19a04a934eddca94c",
+    "Tests\\DefaultsZero\\host-defaults-test.cjs": "2155f53fb55a191654367e1cb5bede0532ca56721abad960d5165e471d31e9c2",
+    "Tests\\DefaultsZero\\运行验证.ps1": "0f4efb991139d735046e8ccfdc21ffac79223493916ed175e8924977c82d99a3",
+    "Tests\\DmTrajectory\\host-test.cjs": "8f0d07f5b45f24a011e69b9b5bf2d02ea385dcc55a3bf5d0c47d05c31042c822",
+    "Tests\\DmTrajectory\\trajectory-test.c": "2a8017ce91df885132bd9e3a36f886e6fcebbe94279648dd99db597cee780e84",
+    "Tests\\DmTrajectory\\运行验证.ps1": "e064d49b5e567ba1e2edd54fd56a210f5574dcefa5c3dec3e5a079921923a928",
+    "Tests\\Hiwonder\\uart-test.c": "b43ade917625ec097bfa7a64531e76921bcc5495edd811c21c92ad092ae01c06",
+    "Tests\\Mission\\mission-test.c": "5d567cc1603d5805d6ab9317864c593996e57a4dcf9af1de2cb018914708266e",
+    "Tests\\UnifiedHost\\browser-fixture.js": "7efbb38b6aebb1c9ee2f5470549cbf839101530ac5419d067e989fe4a4d75760"
+  },
+  "supersededBy": "Tests/GripperPresets/verification.json"
+}

@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-02",
+  "turntable": "ID7 HX-06L, UART5 PC12 TX / PD2 RX, 115200 8N1",
+  "retired": "Robot main disables UART4 and releases PC10/PC11 to input; no conclusion of damaged pins",
+  "sg90": "PD15 TIM4_CH4 unchanged, close800us/open2000us",
+  "builds": {
+    "ZDT42_VISION": "PASS 0 errors 0 warnings",
+    "ROBOT_CAN": "PASS 0 errors 0 warnings",
+    "ROBOT_MISSION": "PASS 0 errors 0 warnings"
+  },
+  "checks": {
+    "symbols": "PASS MX_UART5_Init, UART5_IRQHandler and huart5 linked",
+    "elf": "PASS actual EmberProbe0.9.5 loader, 51040 program bytes match HEX, payload/debug preserved",
+    "hardware": "Pending user rewiring and flashing; agent did not operate probe/serial/hardware",
+    "mission": "PASS SG90/group/line regression",
+    "uartCallbacks": "PASS UART5 dispatch, servo protocol, ACK queue and replay regression"
+  },
+  "files": {
+    "Core/Src/main.c": "75FB832D043F2A70CB8A95683DE294205C1B8FEA128E637991568438CDE9C587",
+    "MDK-ARM/robot_can/xiaogongxun_robot.elf": "4BEEA96DC03C802A3D71CF4B220F7E5C72DCC0575AB2AA8A9C95F9E4A5B8A2C0",
+    "DebugHost/index.html": "4CE9BB4E7262073D78BC443B4C05967BEB1A0D6F4907D270CD64C0851C9F452F",
+    "Core/Src/stm32f4xx_it.c": "19467D2A00F3C55BBF9E5A6A362095E0F1333FD1F629490EFA9CE95A31B49328",
+    "MDK-ARM/zdt42_vision/xiaogongxun_vision.elf": "898BD2631B83CE1FB4C9A155F2D45BD8E9B67E472F76FF70AA4FFA495DA5F503",
+    "Core/Src/usart.c": "17A7AB37464FCDAA4D7F7ACC091B03DB3BF020A4EEA8A5AFC311CE78F8FA3CEB",
+    "DebugHost/device-monitor.js": "62A98389657ABC80AFDDA58DEEC751E469DD86C4A3B063366DAF875EDD2E048E",
+    "Core/Inc/usart.h": "5FA0ABAE724186F142F0DAF89963D47030241E2EEE5CE149A61AA3DE3F78ABC3",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "D42B65B0ABB9335DC18798D3B4498DCEB4414AC784A4C53499ADEC121A3A7068"
+  }
+}

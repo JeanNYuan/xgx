@@ -1,0 +1,77 @@
+{
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "changed_source_files": 17,
+  "uart4": "PC10 TX / PC11 RX / ID7",
+  "usart6": "PC6 TX / PC7 RX / ID8",
+  "baud": 115200,
+  "servo_ids": [
+    7,
+    8
+  ],
+  "boot": "read-only polling",
+  "native_and_browser_simulation": "passed",
+  "keil_targets": [
+    "ROBOT_CAN",
+    "ZDT42_VISION",
+    "ZDT42_CAN1"
+  ],
+  "build_note": "2026-12-02 incremental builds: ROBOT_CAN and ZDT42_VISION, 0 errors / 0 warnings; CAN-only target was not rebuilt in this update.",
+  "hardware_tested": false,
+  "files": {
+    "Core/Src/usart.c": "49454a0d3a211379ce6dc8efdc42b9f5d2a9c51f919df7bab34bb07fcccd0230",
+    "Core/Inc/usart.h": "0108b2b6404a8cc74d6d632c81b039cb7facd03ad7de9aa14bf3ee164addfb02",
+    "Core/Src/stm32f4xx_it.c": "902fcc5323de957a822a36442da9070f16af1796690da26f79c6f1846613a2b2",
+    "Core/Inc/stm32f4xx_it.h": "d362abb1f71259eba296d8c276a4ac1031f907cfd77a9edc863e76d1e027fd9d",
+    "Core/Src/main.c": "2088e2ed953fefc68deccd336119c16be8cf637f0a5ef987a787691158c9cd08",
+    "Core/Src/debug_uart.c": "b9c37e8a078305f81c7bd18101c60212190fd857ecc08da1af276df52e5b2d6a",
+    "Core/Src/robot_can.c": "6874d1c6acafe6a17cab27ea6aa28ac61699aae3e5fa13ce0f0359c589368489",
+    "Core/Inc/robot_can.h": "7a251520b9ccc9c3cb8cfb7434db2335130d9aa9ba904c86046979e9f9c90850",
+    "MDK-ARM/xiaogongxun.uvprojx": "32e9e6f2970faa509ccc7d44c07481e7f1c5db7658270c12f81875cd64194a60",
+    "DebugHost/app.js": "29ffb1fe24acd5d873aff5d91418f54c1578063e8826d7af79ac1c506f55579c",
+    "DebugHost/protocol.js": "3789dfedd5b68963d47fd330bd555e9cf39b48120f22ef9237ba52f05f233106",
+    "DebugHost/index.html": "5408b5965cf632b4de8518b42695d39b27b00e39caef05a8a6278832b42e6759",
+    "DebugHost/style.css": "3c0e490b83254295acd8e5124564021303137eae452f94611ac5d8620983f075",
+    "Core/Inc/hiwonder_servo.h": "0dc93f2bb3a74fab37be9cfd2d54945c8c8c1eca8a5aea008a83afab280bda27",
+    "Core/Src/hiwonder_servo.c": "67f3a5cf2a02ea1005f8ca12c8edd07800fd03a4229298b75c824cb6decab367",
+    "DebugHost/device-monitor.js": "fe05c3e0070466366a01fa4d3853269c35114427641c394fb81e68eae94c12ef",
+    "DebugHost/device-dashboard.js": "8e8c76df050ec69e25c30a3ef0659649ea91d5b8c7890476017300c3f93d0a40"
+  },
+  "servo_models": {
+    "7": "HX-06L",
+    "8": "HTS-01A"
+  },
+  "label_update": "2026-12-02: model labels corrected; ID7 UART4 and ID8 USART6 bindings and runtime code unchanged.",
+  "last_update": "2026-12-02T02:10:45+08:00",
+  "latest_verified_targets": [
+    "ROBOT_CAN",
+    "ZDT42_VISION"
+  ],
+  "voltage_policy": "Diagnostic warning only; fresh position/voltage, enable/mode and global-disable guards retained. Servo internal protection parameters unchanged. Does not establish safe physical supply.",
+  "dashboard": "Nine actuators; independent feedback/state, per-field freshness, 30s host-time plots, 10-minute CSV, separate servo/CAN streams.",
+  "latest_tests": [
+    "host-test.cjs",
+    "device-monitor-test.cjs",
+    "servo-test.c",
+    "uart-test.c",
+    "Edge DOM assertions and desktop layout inspection",
+    "EmberProbe ELF loader and HEX byte match"
+  ],
+  "firmware": {
+    "ROBOT_CAN": {
+      "file": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\MDK-ARM\\robot_can\\xiaogongxun_robot.elf",
+      "sha256": "6877ba4a1859a6beb08bff2008038998eba745234b1db14a8e2663b453ab22ca",
+      "program_bytes": 27256,
+      "elf_parser": "passed",
+      "hex_matches": true,
+      "hardware_flashed_by_agent": false
+    },
+    "ZDT42_VISION": {
+      "file": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\MDK-ARM\\zdt42_vision\\xiaogongxun_vision.elf",
+      "sha256": "706fb70772e3250c95f7c118df41d0f737c2cad594fff40b9d3845a3cff744f6",
+      "program_bytes": 34536,
+      "elf_parser": "passed",
+      "hex_matches": true,
+      "hardware_flashed_by_agent": false
+    }
+  }
+}

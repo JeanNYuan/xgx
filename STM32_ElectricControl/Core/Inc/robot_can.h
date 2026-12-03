@@ -23,12 +23,21 @@ typedef enum {
     ROBOT_STRAFE_TRIM = 16,
     ROBOT_DM_ROUTE = 17,
     ROBOT_GANTRY_INCREMENT = 18,
-    ROBOT_MOTION_CONFIG = 19
+    ROBOT_MOTION_CONFIG = 19,
+    ROBOT_SERVO_MOVE = 20,
+    ROBOT_SERVO_ENABLE = 21,
+    ROBOT_SERVO_UNLOAD = 22,
+    ROBOT_SERVO_STOP = 23,
+    ROBOT_SERVO_READ = 24,
+    ROBOT_SERVO_POSITION_MODE = 25,
+    ROBOT_GRIPPER = 29,
+    ROBOT_DM_SET_ZERO = 30,
+    ROBOT_DM_ACCELERATION = 31
 } RobotRequest;
 typedef struct {
     uint32_t address, speed_rpm, acceleration;
     int32_t position_pulses;
-    float gimbal_rad, gimbal_speed_rad_s;
+    float gimbal_rad, gimbal_speed_rad_s, gimbal_acceleration_rad_s2;
     float chassis_vx, chassis_vy, chassis_omega;
     RobotRequest request;
     int32_t accepted;
@@ -36,6 +45,8 @@ typedef struct {
     uint32_t vision_enabled;
     uint32_t disable_latched;
     float strafe_trim[6];
+    uint32_t servo_position, servo_duration_ms;
+    uint32_t gripper_operation, gripper_pulse_us, gripper_duration_ms;
 } RobotCanCommand;
 extern volatile RobotCanCommand robot_can;
 void RobotCan_Init(void);

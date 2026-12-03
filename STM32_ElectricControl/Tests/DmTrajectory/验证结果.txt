@@ -1,0 +1,8 @@
+2026-12-02 DM4310云台加速度规划
+
+ROBOT_MISSION、ROBOT_CAN、ZDT42_VISION：0错误0警告。
+轨迹/实际CAN驱动、加速度应用与回读、动作组到位/故障、舵机/串口、零点回归及真实页面模拟：通过。
+ROBOT_MISSION规范ELF实际EmberProbe解析通过；55168程序字节与HEX一致，原程序和调试数据保留。
+默认2 rad/s²，参数存RAM，复位恢复；单机构和动作组共用。
+本次未连接探针/串口、烧录或驱动实机。预览图为模拟反馈。
+当前固件：MDK-ARM/robot_mission/xiaogongxun_mission.elf。详细SHA256见verification.json。

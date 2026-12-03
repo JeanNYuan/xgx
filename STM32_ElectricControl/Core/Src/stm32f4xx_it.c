@@ -291,6 +291,9 @@ void CAN2_SCE_IRQHandler(void)
 
 /* USER CODE BEGIN 1 */
 #if defined(ROBOT_CAN_TARGET) || defined(ZDT42_VISION_TARGET)
+void UART4_IRQHandler(void) { HAL_UART_IRQHandler(&huart4); }
+void UART5_IRQHandler(void) { HAL_UART_IRQHandler(&huart5); }
+void USART6_IRQHandler(void) { HAL_UART_IRQHandler(&huart6); }
 void USART1_IRQHandler(void)
 {
   HAL_UART_IRQHandler(&huart1);

@@ -15,6 +15,11 @@ typedef struct {
     float position_rad, velocity_rad_s, torque_nm;
     uint32_t mos_temperature, rotor_temperature;
     HAL_StatusTypeDef start_status;
+    uint32_t zero_state,zero_count,zero_requests,zero_sent_ms; /* 0 idle,1 waiting,2 near-zero feedback,3 timeout,4 canceled */
+    /* motion_state: 0 idle,1 profile,2 holding,3 stale/fault,4 disabled,5 TX/timing abort */
+    uint32_t motion_state, motion_revision;
+    float acceleration_rad_s2, command_position_rad, command_velocity_rad_s;
+    float goal_rad, velocity_limit_rad_s, remaining_s;
 } Dm4310Status;
 extern volatile Dm4310Status dm4310;
 HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can);
@@ -23,6 +28,9 @@ uint32_t Dm4310_GetSpecialId(void);
 bool Dm4310_Enable(void);
 bool Dm4310_SetPosition(float position_rad, float velocity_limit_rad_s);
 bool Dm4310_Disable(void);
+bool Dm4310_Hold(void); /* Cancel trajectory immediately and hold fresh feedback position. */
+int32_t Dm4310_SetAcceleration(float acceleration_rad_s2); /* RAM only, idle setting. */
+int32_t Dm4310_SetZero(void); /* One-shot, disabled+stationary+fresh feedback required. */
 void Dm4310_LatchDisable(void);
 void Dm4310_Poll(void);
 #endif

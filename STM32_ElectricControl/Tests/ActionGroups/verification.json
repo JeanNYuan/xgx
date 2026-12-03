@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-02",
+  "scope": "Host-only generic action groups 1-4, user-defined names, stable group indices; no preset grasp/drop semantics",
+  "checks": {
+    "reflashRequired": false,
+    "browser": "PASS four defaults, rename preserves group0 identity, upload/hash and existing single-connection/SG90/group controls",
+    "migration": "PASS legacy defaults renamed once; custom names, steps, later occupied groups, PPR/speed, wire bytes/hashes and repeated-load names preserved",
+    "firmwareUnchanged": true
+  },
+  "files": {
+    "DebugHost/index.html": "ACD1FF3C835511EA10A7D9A04DD9C452F9D288A689E9C49C0FA4FB630F39A97B",
+    "DebugHost/action-groups.js": "02B43744C454A934EFB43846AA6DD1C6594F77B00628727152C9049F04ED7994",
+    "DebugHost/mission-protocol.js": "BC3F7BF3F5E40F9ABAF287D5957E74F39F549149B2DDFBF7601B0912889D3E2C",
+    "Tests/ActionGroups/profile-test.cjs": "4F7C5358F85B7AEB78E472B579CAA597E7127083709257E3B78EFA5EEA079BFB"
+  }
+}

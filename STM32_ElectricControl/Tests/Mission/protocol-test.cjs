@@ -1,0 +1,22 @@
+const assert=require('assert/strict'),fs=require('fs'),path=require('path');
+const root=path.resolve(__dirname,'../..'),M=require(path.join(root,'DebugHost/mission-protocol.js')),P=require(path.join(root,'DebugHost/protocol.js'));
+const profile=M.defaults();profile.pprConfirmed=true;
+const base={type:4,device:0,target:null,speed:30,acc:100,duration:100,timeout:15000};
+profile.groups.forEach(g=>{g.reviewed=true;g.steps=[{...base}];});
+profile.groups[0].steps=[{...base,type:1,device:5,target:1600}];
+profile.groups[1].steps=[{...base,type:2,target:.25,speed:.5}];
+profile.groups[2].steps=[{...base,type:3,device:7,target:30,duration:1000}];
+profile.groups[3].steps=[{...base,type:5,device:0,target:800,duration:1000},{...base,type:8}];
+assert.equal(new DataView(M.step(0,0,profile.groups[0].steps[0],profile).buffer).getFloat32(12,true),180);
+assert.equal(new DataView(M.step(3,0,profile.groups[3].steps[0],profile).buffer).getUint32(8,true),800);
+assert.throws(()=>M.step(3,0,{...profile.groups[3].steps[0],type:3,device:8,target:60},profile),/原8号/);
+assert.throws(()=>M.step(2,0,{...profile.groups[2].steps[0],timedGrip:true},profile),/SG90/);
+assert.throws(()=>M.step(0,0,profile.groups[0].steps[0],{...profile,pprConfirmed:false}),/脉冲/);
+assert.throws(()=>M.step(0,0,{...base,timeout:10},profile),/超时/);
+assert.throws(()=>M.line(321),/范围/);assert.throws(()=>M.ring(-1,'R'),/范围/);
+const packets=[];profile.groups.forEach((g,gi)=>{packets.push(M.groupHeader(gi,g.steps.length));g.steps.forEach((s,i)=>packets.push(M.step(gi,i,s,profile)));packets.push(M.groupHeader(gi,g.steps.length,true));});
+fs.writeFileSync(path.join(__dirname,'profile-commands.bin'),Buffer.concat(packets.map(p=>Buffer.from(p))));fs.writeFileSync(path.join(__dirname,'profile-hash.txt'),String(M.hash(profile))+"\n"+profile.groups.map((_,i)=>M.groupHash(profile,i)).join("\n"));
+const bytes=new Uint8Array(160),v=new DataView(bytes.buffer);v.setUint32(0,1,true);v.setUint32(8,3,true);v.setInt32(96,-50,true);v.setInt32(100,30,true);v.setFloat32(136,80,true);
+const frame=P.frame(35,1,bytes),frames=[],parser=new P.Parser(f=>frames.push(f));parser.push(frame.slice(0,13));parser.push(frame.slice(13));assert.equal(frames.length,1);const sample=M.telemetry(frames[0].payload);assert.equal(sample.dx,-50);assert.equal(sample.dy,30);assert.equal(sample.speed,80);
+console.log('PASS: mission framing, signed vision fields, step units/ranges, gripper policy, transactional profile and firmware hash fixture '+M.hash(profile));
+

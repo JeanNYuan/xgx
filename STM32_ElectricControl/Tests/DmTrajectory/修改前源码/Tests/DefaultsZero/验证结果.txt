@@ -1,0 +1,8 @@
+默认值与云台当前位置设零验证，2026-12-02
+
+ROBOT_MISSION、ROBOT_CAN、ZDT42_VISION：0错误，0警告。
+Hiwonder、Mission、DefaultsZero、云台原生C测试及真实页面模拟：通过。
+EmberProbe 0.9.5实际解析规范ELF通过，52984字节程序与HEX一致，调试信息保留。
+截图为模拟反馈；本次未连接探针、烧录、移动机构或在实机保存零点。
+当前烧录：MDK-ARM/robot_mission/xiaogongxun_mission.elf。
+详细摘要与SHA256：verification.json。

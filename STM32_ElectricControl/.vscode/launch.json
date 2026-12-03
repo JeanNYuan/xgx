@@ -2,6 +2,28 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "ROBOT_MISSION — 整车视觉联调",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build ROBOT_MISSION",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "附加 ROBOT_MISSION（使用当前固件）",
+      "type": "emberprobe",
+      "request": "attach",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/robot_mission/xiaogongxun_mission.elf"
+    },
+    {
       "name": "ROBOT_CAN — 机构调试 · USART1 上位机",
       "type": "emberprobe",
       "request": "launch",
@@ -88,6 +110,36 @@
         }
       ],
       "preLaunchTask": "Keil: build xiaogongxun",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "SG90_TEST — PD15 PWM 测试",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/sg90_test/sg90_test.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/sg90_test/sg90_test.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build SG90_TEST",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "UART4_TEST — PC10/PC11回环诊断",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/uart4_test/uart4_test.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/uart4_test/uart4_test.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build UART4_TEST",
       "runToEntryPoint": "main"
     }
   ]

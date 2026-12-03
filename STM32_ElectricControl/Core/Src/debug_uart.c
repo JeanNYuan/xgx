@@ -4,10 +4,13 @@
 #include "dm4310.h"
 #include "usart.h"
 #include "chassis.h"
+#include "hiwonder_servo.h"
+#include "sg90_gripper.h"
 #include <string.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
 #include "block_vision.h"
+#include "mission.h"
 #endif
 
 /* A5 5A, version=1, kind, sequence(u32), payload length(u16),
@@ -32,6 +35,10 @@ static volatile bool tx_busy;
 static uint32_t tx_started_ms;
 static uint32_t last_telemetry;
 static uint32_t last_config_ms;
+static uint32_t last_servo_ms;
+#if defined(ZDT42_VISION_TARGET)
+static uint32_t last_mission_ms;
+#endif
 static bool awaiting;
 static uint32_t waiting_sequence, waiting_count;
 static uint8_t waiting_action;
@@ -77,7 +84,7 @@ static bool Queue(uint8_t kind, uint32_t sequence, const uint8_t *payload, uint1
     /* Reserve two queue entries for command replies. Status may be skipped;
        an ACK must not be dropped behind periodic telemetry. */
     uint8_t free_slots = (uint8_t)((tx_tail + TX_SLOTS - tx_head - 1U) % TX_SLOTS);
-    if ((kind == 0x20U || kind == 0x21U) && free_slots <= 2U)
+    if ((kind == 0x20U || kind == 0x21U || kind == 0x22U || kind == 0x23U || kind == 0x24U || kind == 0x25U || kind == 0x26U) && free_slots <= 2U)
     {
         ++debug_uart.telemetry_skipped;
         return false;
@@ -150,16 +157,28 @@ static void Command(void)
         Ack(sequence, action, 1, true);
         return;
     }
-    if (action > ROBOT_MOTION_CONFIG)
+#if defined(ZDT42_VISION_TARGET)
+    if(action>=26U&&action<=28U){++debug_uart.valid_commands;++robot_can.commands;Ack(sequence,action,Mission_Command(action,p),true);return;}
+    if(Mission_IsActive()&&action!=0U&&action!=24U){
+        if(action==10U||action==11U){Mission_Stop(0);Ack(sequence,action,1,true);}
+        else Ack(sequence,action,-30,true);
+        return;
+    }
+#endif
+    if (action > ROBOT_SERVO_POSITION_MODE && action != ROBOT_GRIPPER && action != ROBOT_DM_SET_ZERO && action != ROBOT_DM_ACCELERATION)
     {
         Ack(sequence, action, -1, true);
         return;
     }
+    robot_can.gripper_operation=p[1];robot_can.gripper_pulse_us=U32(p+8);robot_can.gripper_duration_ms=U32(p+12);
     robot_can.address = p[1];
     robot_can.speed_rpm = (uint16_t)p[2] | ((uint16_t)p[3] << 8);
     robot_can.acceleration = p[4];
+    robot_can.servo_position = U32(p + 8);
+    robot_can.servo_duration_ms = (uint16_t)p[2] | ((uint16_t)p[3] << 8);
     robot_can.position_pulses = (int32_t)U32(p + 8);
     robot_can.gimbal_rad = Float(p + 12);
+    robot_can.gimbal_acceleration_rad_s2 = Float(p + 12);
     robot_can.gimbal_speed_rad_s = Float(p + 16);
     robot_can.chassis_vx = Float(p + 20);
     robot_can.chassis_vy = Float(p + 24);
@@ -209,11 +228,15 @@ static void Telemetry(uint32_t now)
     uint8_t p[TELEMETRY_SIZE] = {0};
     Put32(p, now);
 #if defined(ZDT42_VISION_TARGET)
+#if defined(ROBOT_MISSION_TARGET)
+    Put32(p + 4, 3U);
+#else
     Put32(p + 4, 2U);
+#endif
 #else
     Put32(p + 4, 1U);
 #endif
-    uint32_t flags = robot_can.vision_enabled | (robot_can.disable_latched << 8);
+    uint32_t flags = robot_can.vision_enabled | (robot_can.disable_latched << 8) | 16U; /* PWM gripper capability */
 #if defined(ZDT42_VISION_TARGET)
     if (BlockVision_IsEnabled()) flags |= 2U;
     if (BLOCK_ONLY_TEST) flags |= 4U;
@@ -258,6 +281,15 @@ static void Telemetry(uint32_t now)
 #endif
     (void)Queue(0x20U, now, p, sizeof(p));
 }
+static void DmMotionTelemetry(uint32_t now)
+{
+    uint8_t p[48] = {0};
+    Put32(p, 1U); Put32(p+4, now); Put32(p+8, dm4310.motion_revision); Put32(p+12, dm4310.motion_state);
+    PutFloat(p+16, dm4310.acceleration_rad_s2);
+    PutFloat(p+20, dm4310.command_position_rad); PutFloat(p+24, dm4310.command_velocity_rad_s);
+    PutFloat(p+28, dm4310.goal_rad); PutFloat(p+32, dm4310.velocity_limit_rad_s); PutFloat(p+36, dm4310.remaining_s);
+    (void)Queue(0x26U, now, p, sizeof(p));
+}
 static void Configuration(uint32_t now)
 {
     uint8_t p[96] = {0};
@@ -271,7 +303,50 @@ static void Configuration(uint32_t now)
 #endif
     for (unsigned i=0; i<6; ++i) PutFloat(p+72+4*i, chassis_motion_config[i]);
     (void)Queue(0x21U, now, p, sizeof(p));
+    uint8_t zero[32]={0};const uint32_t z[]={1U,now,dm4310.zero_state,dm4310.zero_count,dm4310.zero_requests,dm4310.zero_sent_ms,0U,0U};
+    for(unsigned i=0;i<8;i++)Put32(zero+i*4U,z[i]);
+    (void)Queue(0x25U,now,zero,sizeof(zero));
 }
+/* Extra versioned packet leaves the existing 292-byte telemetry unchanged. */
+static void ServoTelemetry(uint32_t now)
+{
+    uint8_t p[168] = {0};
+    Put32(p, 1U); Put32(p + 4, now);
+    for (unsigned i=0; i<HIWONDER_SERVO_COUNT; ++i)
+    {
+        const volatile HiwonderServoStatus *s = &hiwonder_servo[i];
+        uint8_t *r = p + 8U + 80U*i;
+        Put32(r, s->id); Put32(r+4, s->online);
+        Put32(r+8, now-s->updated_ms[HIWONDER_POS]); Put32(r+12, (uint32_t)s->position);
+        Put32(r+16, s->voltage_mv); Put32(r+20, s->temperature_c);
+        Put32(r+24, s->loaded); Put32(r+28, s->mode); Put32(r+32, s->valid);
+        Put32(r+36, (uint32_t)s->result); Put32(r+40, s->tx_frames); Put32(r+44, s->received);
+        Put32(r+48, s->timeouts); Put32(r+52, s->bad_frames); Put32(r+56, s->rx_errors); Put32(r+60, s->tx_errors);
+        Put32(r+64, now-s->updated_ms[HIWONDER_VOLTAGE]); Put32(r+68, now-s->updated_ms[HIWONDER_LOAD]);
+        Put32(r+72, now-s->updated_ms[HIWONDER_MODE]); Put32(r+76, now-s->updated_ms[HIWONDER_TEMP]);
+    }
+    (void)Queue(0x22U, now, p, sizeof(p));
+}
+static void GripperTelemetry(uint32_t now)
+{
+ uint8_t p[64]={0};const uint32_t values[]={1U,now,gripper.initialized,gripper.enabled,gripper.pulse_us,gripper.target_us,
+ gripper.close_us,gripper.open_us,gripper.moving,gripper.remaining_ms,gripper.completed,gripper.commands,gripper.errors,gripper.fault,gripper.latched,50U};
+ for(unsigned i=0;i<16;i++)Put32(p+i*4U,values[i]);
+ (void)Queue(0x24U,now,p,sizeof(p));
+}
+#if defined(ZDT42_VISION_TARGET)
+static void MissionTelemetry(uint32_t now)
+{
+ uint8_t p[160]={0};Put32(p,1);Put32(p+4,now);
+ const uint32_t values[]={mission.state,mission.mode,mission.rings,mission.ring_seq,mission.phase,mission.group,mission.step,mission.fault,
+ mission.profile_mask,mission.profile_hash,mission.inventory[0],mission.inventory[1],mission.inventory[2],mission.target,mission.run_id,mission.events,mission.duplicates,mission.started_ms,
+ line_follow.received_frames,now-line_follow.last_frame_ms,block_vision.frames,now-block_vision.last_frame_ms,(uint32_t)(int32_t)block_vision.dx,(uint32_t)(int32_t)block_vision.dy,(uint32_t)(int32_t)block_vision.deg_x100,block_vision.aligned,block_vision.state,block_vision.color,block_vision.vision_phase,block_vision.grab_events,mission.group_count,mission.waiting_confirmation};
+ for(unsigned i=0;i<32;i++)Put32(p+8+4*i,values[i]);
+ PutFloat(p+136,mission.line_speed);Put32(p+140,mission.completed_steps);
+ Put32(p+144,3U);Put32(p+148,Mission_QueriedGroup());Put32(p+152,Mission_GroupHash(Mission_QueriedGroup()));
+ (void)Queue(0x23,now,p,sizeof(p));
+}
+#endif
 void DebugUart_Init(UART_HandleTypeDef *uart)
 {
     port = uart;
@@ -294,6 +369,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
         ++debug_uart.rx_bytes;
         (void)HAL_UART_Receive_IT(port, &rx_byte, 1U);
     }
+    else if (HiwonderServo_OwnsUart(uart))
+    {
+        HiwonderServo_RxCplt(uart);
+    }
 #if defined(ZDT42_VISION_TARGET)
     else if (uart == &huart2)
     {
@@ -312,6 +391,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
         tx_tail = (uint8_t)((tx_tail + 1U) % TX_SLOTS);
         tx_busy = false;
     }
+    else if (HiwonderServo_OwnsUart(uart)) HiwonderServo_TxCplt(uart);
 }
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
 {
@@ -319,7 +399,9 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
     {
         ++debug_uart.rx_errors;
     }
+    else if (HiwonderServo_OwnsUart(uart)) HiwonderServo_UartError(uart);
 #if defined(ZDT42_VISION_TARGET)
+    else if(uart == &huart2) BlockVision_UartError(uart);
     else
     {
         LineFollow_UartError(uart);
@@ -361,6 +443,15 @@ void DebugUart_Poll(void)
         }
     }
     uint32_t now = HAL_GetTick();
+#if defined(ZDT42_VISION_TARGET)
+    if(now-last_mission_ms>=200U){last_mission_ms=now;MissionTelemetry(now);}
+#endif
+    if (now - last_servo_ms >= 200U)
+    {
+        last_servo_ms = now;
+        ServoTelemetry(now);
+        GripperTelemetry(now);
+    }
     if (now - last_config_ms >= 500U)
     {
         last_config_ms = now;
@@ -381,6 +472,7 @@ void DebugUart_Poll(void)
     if (now - last_telemetry >= 100U)
     {
         last_telemetry = now;
+        DmMotionTelemetry(now);
         Telemetry(now);
     }
     if (!tx_busy && tx_tail != tx_head)

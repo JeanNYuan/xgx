@@ -25,6 +25,9 @@
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart4; /* Retired PC10/PC11 route, kept for diagnostics. */
+UART_HandleTypeDef huart5; /* ID7 turntable: PC12 TX / PD2 RX */
+UART_HandleTypeDef huart6; /* ID8 BusLinker: PC6 TX / PC7 RX */
 UART_HandleTypeDef huart2;   /* 物块 K230：PA2=TX / PA3=RX */
 UART_HandleTypeDef huart3;   /* 巡线 K230 视觉板：PB10=TX / PB11=RX，USART1 保留给 debug */
 
@@ -94,6 +97,22 @@ void MX_USART3_UART_Init(void)
 
 }
 
+/* Both legacy Hiwonder servos use 115200 8N1 through separate TTL adapters. */
+static void InitServoUart(UART_HandleTypeDef *uart)
+{
+  uart->Init.BaudRate = 115200;
+  uart->Init.WordLength = UART_WORDLENGTH_8B;
+  uart->Init.StopBits = UART_STOPBITS_1;
+  uart->Init.Parity = UART_PARITY_NONE;
+  uart->Init.Mode = UART_MODE_TX_RX;
+  uart->Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  uart->Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(uart) != HAL_OK) Error_Handler();
+}
+void MX_UART4_Init(void) { huart4.Instance = UART4; InitServoUart(&huart4); }
+void MX_UART5_Init(void) { huart5.Instance = UART5; InitServoUart(&huart5); }
+void MX_USART6_UART_Init(void) { huart6.Instance = USART6; InitServoUart(&huart6); }
+
 void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
 {
 
@@ -159,6 +178,41 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     HAL_NVIC_SetPriority(USART2_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(USART2_IRQn);
   }
+  else if(uartHandle->Instance==UART5)
+  {
+    __HAL_RCC_UART5_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+    GPIO_InitStruct.Pin = GPIO_PIN_12;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Alternate = GPIO_AF8_UART5;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    GPIO_InitStruct.Pin = GPIO_PIN_2;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
+    HAL_NVIC_SetPriority(UART5_IRQn, 6, 0);
+    HAL_NVIC_EnableIRQ(UART5_IRQn);
+  }
+  else if(uartHandle->Instance==UART4 || uartHandle->Instance==USART6)
+  {
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    if(uartHandle->Instance==UART4) __HAL_RCC_UART4_CLK_ENABLE();
+    else __HAL_RCC_USART6_CLK_ENABLE();
+    GPIO_InitStruct.Pin = uartHandle->Instance==UART4 ? GPIO_PIN_10 : GPIO_PIN_6;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    GPIO_InitStruct.Alternate = uartHandle->Instance==UART4 ? GPIO_AF8_UART4 : GPIO_AF8_USART6;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    GPIO_InitStruct.Pin = uartHandle->Instance==UART4 ? GPIO_PIN_11 : GPIO_PIN_7;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+    IRQn_Type irq = uartHandle->Instance==UART4 ? UART4_IRQn : USART6_IRQn;
+    HAL_NVIC_SetPriority(irq, 6, 0);
+    HAL_NVIC_EnableIRQ(irq);
+  }
   else if(uartHandle->Instance==USART3)
   {
     /* USART3 clock enable */
@@ -217,6 +271,25 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     __HAL_RCC_USART2_CLK_DISABLE();
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_2|GPIO_PIN_3);
     HAL_NVIC_DisableIRQ(USART2_IRQn);
+  }
+  else if(uartHandle->Instance==UART5)
+  {
+    __HAL_RCC_UART5_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_12);
+    HAL_GPIO_DeInit(GPIOD, GPIO_PIN_2);
+    HAL_NVIC_DisableIRQ(UART5_IRQn);
+  }
+  else if(uartHandle->Instance==UART4)
+  {
+    __HAL_RCC_UART4_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_10|GPIO_PIN_11);
+    HAL_NVIC_DisableIRQ(UART4_IRQn);
+  }
+  else if(uartHandle->Instance==USART6)
+  {
+    __HAL_RCC_USART6_CLK_DISABLE();
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_6|GPIO_PIN_7);
+    HAL_NVIC_DisableIRQ(USART6_IRQn);
   }
   else if(uartHandle->Instance==USART3)
   {

@@ -1,0 +1,44 @@
+const assert=require('assert/strict');
+const {Store,devices}=require('../../DebugHost/device-monitor.js');
+const P=require('../../DebugHost/protocol.js');
+const store=new Store();
+assert.equal(devices.length,9);
+assert.equal(store.view('servo7',0).online,false);
+const packet={time:1000,motors:Array.from({length:6},(_,i)=>({id:i+1,online:true,age:50,position:i+0.5,speed:i*10,error:0.1,flags:1})),dm:{online:true,age:5,state:1,position:0.3,speed:0.01,torque:0.5}};
+store.telemetry(packet,100);
+const servo=(id,voltage=7400)=>({id,online:true,age:10,position:125,voltage,temperature:30,loaded:1,mode:0,valid:31,voltageAge:30,tempAge:40,loadAge:50,modeAge:60});
+store.servos({time:1000,items:[servo(7,11830),servo(8)]},120);
+assert.equal(store.view('servo7',120).online,true,'overvoltage must not masquerade as offline');
+assert.match(store.view('servo7',120).status,/电压告警.*使能.*位置模式/);
+assert.equal(store.view('servo7',120).values.position,30);
+assert.equal(store.view('servo7',120).values.voltage,11.83);
+assert.equal(store.view('servo8',120).tone,'good');
+assert.equal(store.view('0',1300).online,false,'upstream silence must expire CAN status even if last MCU flag was online');
+assert.equal(store.view('dm',100,false).online,false,'disconnect must invalidate live values');
+assert.deepEqual(store.view('dm',100,false).values,{});
+assert.equal(store.view('servo7',1400).online,false);
+assert.equal(store.view('servo7',1400).values.position,undefined);
+const stale=servo(7);stale.voltageAge=1600;stale.tempAge=1600;
+store.servos({time:1200,items:[stale,servo(8)]},200);
+assert.equal(store.view('servo7',200).online,true,'individual field expiry does not disconnect fresh position');
+assert.equal(store.view('servo7',200).values.voltage,undefined);
+assert.equal(store.view('servo7',200).values.temperature,undefined);
+assert.equal(store.series('servo7','voltage',200).at(-1).value,null,'stale fields are gaps, never zero');
+const missing=servo(7);missing.valid=0;
+store.servos({time:1400,items:[missing,servo(8)]},400);
+assert.equal(store.view('servo7',400).online,false);
+assert.equal(store.series('servo7','position',400).at(-1).value,null);
+assert.equal(store.view('servo8',400).online,true,'one missing actuator cannot make another offline');
+const csv=store.csv();
+for(const name of ['1,1000','6,1000','DM4310,1000','servo7,1000','servo8,1000'])assert(csv.includes(name));
+assert(csv.includes('voltage,11.83,V')&&csv.includes('position,30,°'));
+assert(store.series('0','speed',31001).length===0,'30 second plot window follows wall time even when data stops');
+store.clear();assert.equal(store.csv(),null);assert.equal(store.view('servo8',1).age,null,'reset clears old session');
+// Exercise actual protocol decoding before history capture, including split servo validity.
+const payload=new Uint8Array(168),v=new DataView(payload.buffer);v.setUint32(0,1,true);v.setUint32(4,4321,true);
+for(let n=0;n<2;n++){const o=8+80*n;for(const [offset,value]of [[0,7+n],[4,1],[12,125],[16,11830],[20,30],[32,3]])v.setUint32(o+offset,value,true);}
+store.servos(P.servoTelemetry(payload),500);assert.equal(store.view('servo7',500).values.voltage,11.83);assert.equal(store.view('servo7',500).values.temperature,undefined);
+// Retain at most ten minutes; history length is independently bounded per actuator.
+for(let n=0;n<=7000;n++)store.telemetry({...packet,time:n*100},n*100);
+assert(store.history.get('0').length<=6000);assert(store.history.get('0')[0].at>=100000);
+console.log('PASS: nine actuators, individual offline/fault state, servo unit conversion, field freshness, trace gaps, CSV, reset and bounded retention');

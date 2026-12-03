@@ -1,0 +1,10 @@
+const assert=require('assert/strict'),path=require('path');
+const host=path.resolve(__dirname,'../../DebugHost'),D=require(path.join(host,'debug-defaults.js')),M=require(path.join(host,'mission-protocol.js')),P=require(path.join(host,'protocol.js'));
+assert.deepEqual([D.driveSpeed,D.turnSpeed,D.rampAcceleration],[250,1.5,600]);
+assert.deepEqual(D.gantry[5],{pulses:8000,rpm:350,acc:250,mode:18});assert.deepEqual(D.gantry[6],{pulses:800,rpm:350,acc:250,mode:18});
+const draft=D.axisDrafts();draft[5].pulses=9000;assert.equal(draft[6].pulses,800);assert.equal(D.gantry[5].pulses,8000);
+assert.deepEqual(D.gimbal,{position:-2,speed:10});assert.deepEqual(D.servo7,{angle:140,time:10});assert.deepEqual(D.gripper,{pulse:800,time:20});
+assert.equal(D.step(1).target,null,'incremental jog magnitude must never become an absolute action-group coordinate');assert.equal(D.step(1).speed,350);assert.equal(D.step(1).acc,250);assert.equal(D.step(2).speed,10);assert.equal(D.step(3).duration,10);assert.equal(D.step(5).duration,20);
+const profile=M.defaults(),step=D.step(2);const before=M.step(0,0,step,profile);step.needsZeroTeach=true;assert.throws(()=>M.step(0,0,step,profile),/重新示教/);delete step.needsZeroTeach;assert.deepEqual(M.step(0,0,step,profile),before);
+const packet=P.command(3,30);assert.equal(packet[10],30);const p=new Uint8Array(32),v=new DataView(p.buffer);[1,1234,2,1,1,1000,0,0].forEach((n,i)=>v.setUint32(i*4,n,true));const frames=[],parser=new P.Parser(f=>frames.push(f));const bytes=P.frame(37,1,p);parser.push(bytes.slice(0,5));parser.push(bytes.slice(5));assert.equal(frames.length,1);assert.equal(P.dmZeroTelemetry(frames[0].payload).state,2);
+console.log('PASS: supplied defaults, separate 5/6 jog presets, safe new-group defaults, zero-coordinate teach guard, action30 and fragmented zero telemetry');

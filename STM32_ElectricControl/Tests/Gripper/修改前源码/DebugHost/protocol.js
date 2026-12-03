@@ -1,0 +1,63 @@
+(function(root){
+"use strict";
+function crc16(data){let crc=65535;for(const b of data){crc^=b<<8;for(let n=0;n<8;n++)crc=((crc<<1)^((crc&32768)?4129:0))&65535;}return crc;}
+function frame(kind,seq,payload){const b=new Uint8Array(payload.length+12),v=new DataView(b.buffer);b.set([165,90,1,kind]);v.setUint32(4,seq,true);v.setUint16(8,payload.length,true);b.set(payload,10);v.setUint16(b.length-2,crc16(b.subarray(2,b.length-2)),true);return b;}
+function command(seq,action,args={}){
+ const p=new Uint8Array(32),v=new DataView(p.buffer);
+ const a={address:args.address??5,rpm:args.rpm??30,acc:args.acc??100,pulses:args.pulses??0,position:args.position??0,velocity:args.velocity??0.5,vx:args.vx??0,vy:args.vy??0,omega:args.omega??0};
+ if(!Number.isInteger(action)||action<0||action>25)throw Error("未知命令");
+ for(const x of Object.values(a))if(!Number.isFinite(x))throw Error("参数必须是有效数字");
+ for(const x of [a.position,a.velocity,a.vx,a.vy,a.omega])if(!Number.isFinite(Math.fround(x)))throw Error("参数超出固件32位浮点数范围");
+ for(const [x,min,max] of [[a.address,1,action===17?257:action>=20?8:6],[a.rpm,0,3000],[a.acc,0,255],[a.pulses,-2147483648,2147483647]])if(!Number.isInteger(x)||x<min||x>max)throw Error("整数参数超出范围");
+ p[0]=action;p[1]=a.address;v.setUint16(2,a.rpm,true);p[4]=a.acc;v.setInt32(8,a.pulses,true);
+ v.setFloat32(12,a.position,true);v.setFloat32(16,a.velocity,true);v.setFloat32(20,a.vx,true);v.setFloat32(24,a.vy,true);v.setFloat32(28,a.omega,true);
+ if(action>=20){
+  if(![7,8].includes(a.address))throw Error("舵机ID只支持7和8");
+  if(action===20){
+   if(!Number.isInteger(args.servoPosition)||args.servoPosition<0||args.servoPosition>1000||!Number.isInteger(args.durationMs)||args.durationMs<0||args.durationMs>30000)throw Error("舵机位置0～1000，运行时间0～30000ms");
+   v.setUint16(2,args.durationMs,true);v.setUint32(8,args.servoPosition,true);
+  }
+ }
+ if(action===17){if(![1,257].includes(a.address))throw Error("使能 ID 仅支持 1 或 257");p[1]=a.address===1?1:2;}
+ if(action===16){
+  if(![1,2].includes(a.address)||!Array.isArray(args.trim)||args.trim.length!==6)throw Error("校准参数无效");
+  args.trim.forEach((x,i)=>{if(!Number.isFinite(x)||(i<4?(x<0.5||x>1.5):(x<-.5||x>.5)))throw Error("校准参数超出范围");v.setFloat32(8+4*i,x,true);});
+ }
+ if(action===19){
+  if(!Array.isArray(args.motion)||args.motion.length!==6)throw Error("缺少直行与缓启动参数");
+  args.motion.forEach((x,i)=>{if(!Number.isFinite(x)||(i<4?Math.abs(x)>.5:i===4?(x<20||x>1000):x!==0))throw Error("直行或加速度参数超出范围");v.setFloat32(8+4*i,x,true);});
+ }
+ return frame(16,seq,p);
+}
+class Parser{
+ constructor(onFrame,onError=()=>{}){this.buffer=new Uint8Array();this.onFrame=onFrame;this.onError=onError;}
+ push(chunk){
+  const merged=new Uint8Array(this.buffer.length+chunk.length);merged.set(this.buffer);merged.set(chunk,this.buffer.length);this.buffer=merged;
+  while(this.buffer.length>=10){
+   const b=this.buffer,v=new DataView(b.buffer,b.byteOffset,b.byteLength),size=v.getUint16(8,true);
+   if(b[0]!==165||b[1]!==90||b[2]!==1||!((b[3]===17&&size===8)||(b[3]===32&&size===292)||(b[3]===33&&(size===72||size===96))||(b[3]===34&&size===168)||(b[3]===35&&size===160))){this.buffer=b.slice(1);continue;}
+   if(b.length<size+12)return;
+   if(crc16(b.subarray(2,size+10))!==v.getUint16(size+10,true)){this.onError("CRC 错误");this.buffer=b.slice(1);continue;}
+   const item={kind:b[3],seq:v.getUint32(4,true),payload:b.slice(10,size+10)};this.buffer=b.slice(size+12);this.onFrame(item);
+  }
+ }
+}
+function telemetry(payload){
+ if(payload.length!==292)throw Error("固件状态帧版本不匹配");
+ const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=o=>v.getUint32(o,true),i=o=>v.getInt32(o,true),f=o=>v.getFloat32(o,true);
+ const motors=Array.from({length:6},(_,n)=>{const o=32+n*32;return{id:n+1,online:!!u(o),age:u(o+4),position:f(o+8),speed:i(o+12),error:f(o+16),flags:u(o+20),result:i(o+24),done:u(o+28)};});
+ return{time:u(0),firmware:u(4),vision:!!(u(8)&1),block:!!(u(8)&2),blockOnly:!!(u(8)&4),latched:!!(u(8)&256),serialErrors:u(12),dropped:u(16),canErrors:u(20),badReplies:u(24),commands:u(28),motors,
+ dm:{online:!!u(224),age:u(228),state:u(232),feedback:u(236),position:f(240),speed:f(244),torque:f(248),mos:u(252),rotor:u(256),errors:u(260)},
+ line:{state:u(264),error:i(268),steer:i(272),frames:u(276),kp:f(280),ki:f(284),kd:f(288)}};
+}
+function servoTelemetry(payload){
+ if(payload.length!==168)throw Error("舵机状态包长度不匹配");
+ const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=o=>v.getUint32(o,true),i=o=>v.getInt32(o,true);
+ if(u(0)!==1)throw Error("舵机状态包版本不匹配");
+ const items=[0,1].map(n=>{const o=8+n*80;return{id:u(o),online:!!u(o+4),age:u(o+8),position:i(o+12),voltage:u(o+16),temperature:u(o+20),loaded:u(o+24),mode:u(o+28),valid:u(o+32),result:i(o+36),tx:u(o+40),received:u(o+44),timeouts:u(o+48),bad:u(o+52),rxErrors:u(o+56),txErrors:u(o+60),voltageAge:u(o+64),loadAge:u(o+68),modeAge:u(o+72),tempAge:u(o+76)};});
+ if(items[0].id!==7||items[1].id!==8)throw Error("舵机状态ID不匹配");
+ return{time:u(4),items};
+}
+const api={crc16,frame,command,Parser,telemetry,servoTelemetry};root.RobotProtocol=api;if(typeof module!=="undefined")module.exports=api;
+})(globalThis);
+

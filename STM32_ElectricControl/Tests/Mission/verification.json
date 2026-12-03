@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-02",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "files": {
+    "Tests/Mission/vision-test.c": "5FFDCF9B1BB41DEFC69BA98FE0B2AC82515484A7C6A99651825615E231030250",
+    "Core/Src/robot_can.c": "26BB71CB0C2F1CC930C5971B2F065E407754ABA805CFC460B62FCE171D9C3A0A",
+    "DebugHost/mission.html": "22E3956E71AD4D5F2F8D2A1F040C11F8B7376DF10895A7C779127B87A2A05618",
+    "DebugHost/index.html": "3A38206C57F349701B2CFD5B62450A25902B3C9EBE3A38124292CC0003D2E87D",
+    "MDK-ARM/xiaogongxun.uvprojx": "CBE2FC4EDADD910E44625300E77CB0E34485D38C7758B75CE3DF75A8A4B3949A",
+    "DebugHost/mission-app.js": "31BF953DE8C4EB3FF91ABEB69C94EEE90026FEDC386E7EF8DEC3D56E01B54CD5",
+    "Tests/Mission/line-test.c": "ACCBC06F71D5040F0284E3A528F072D965699AF8CC01B03694B9C9DE278E8D26",
+    "DebugHost/mission.css": "6D0D3DFBE6E412A6DE84038BF38A19EECF8604C5BCA7D0745B2F58D0C4E3DDAC",
+    "DebugHost/mission-protocol.js": "9C83267F4D96034075C35B41B7160A6CD6263BBD83170AD9C78E113F872B08DE",
+    "Tests/Mission/mission-test.c": "5678D3F0617437B475EE4EDA85B9432E9C1151218935FC9EA7D00ED295F489B3",
+    "DebugHost/打开整车联调.cmd": "AB8BC2F9290CDB48449A18D1CFC590AC190DCE0F75309FE7FFC18BBD4772D216",
+    "DebugHost/protocol.js": "1D77EA9929FCCD83963F95313ADDA5F3581BBD35A98294EA1B552877EC4B26DE",
+    "Core/Inc/line_follow.h": "443B52B32BEA1BA1CBA22A2C6F140417CED43A96F36F5DA3535780437D35E602",
+    "Core/Inc/mission.h": "2FD448650C38106150C91D46AAD231253763B8F9364E654B9B1C157D99EB13A6",
+    ".vscode/tasks.json": "43F6FDCE689042E3EC84A3CE0A728CFCC45F15A46021FCAF4FCB91756FD953EC",
+    "Core/Src/debug_uart.c": "2E77CF69A4A12129313209E75BD395A7C18F5C2527D21E3C2AA209E45874EDE5",
+    "Core/Inc/block_vision.h": "C895D5F5319C1B0C64CF75940B3690B16D7EBB54C8DC79CC55D72F7F9BC55F20",
+    "Tests/Mission/protocol-test.cjs": "95395927776259F6154C04C581CFD40BF0F49ABE044F851362514C557DD5682C",
+    "Core/Src/line_follow.c": "93E87F7B68DA1B9308830E29F8F3B019DA97A4BC7C96439D4C6E426CD28421D5",
+    "Core/Src/block_vision.c": "134F2F64D9CEBAC7BB69ED0FD4C5E906C2103668AA1E3489F34139EBA9512970",
+    "Tests/Mission/运行验证.ps1": "76856F40F023A89304285DB7AA61484B05F5E7B82E0F0F6C3436F5B0C5A7B3BA",
+    "DebugHost/app.js": "9B4228DF2C80289C2A42D40927BF7DAB9428B927FC84A6B0DE693D84294ECC1C",
+    "Core/Src/main.c": "94E5475880BFCBE611C6BC112736E03BBCBA1DA25D482BEB6B6E9DFD0DAA1FB7",
+    "Core/Src/mission.c": "06796B31A6B41EA8A685ECDAA12DC3146596B662A98C1B0A86FD77CE3725A007",
+    "MDK-ARM/startup_stm32f407xx.s": "2A980999985C42285EE890A69C0A9B6CF97A8DCBD803B771ED93DDC2B388FCBF",
+    "Docs/联调/整车视觉联调与动作组.md": "5F83F63481A907D099B72A2DC77ACBB72610E39800E0B724ECDC8580886EA862",
+    "Docs/联调/视觉侧联调协议V3.md": "058530A60BAAC7E820862BFB4D97540367E04C9F17804F5827A930CC87C289C7"
+  },
+  "firmware": {
+    "ROBOT_MISSION": {
+      "file": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\MDK-ARM\\robot_mission\\xiaogongxun_mission.elf",
+      "sha256": "1ccc7abf8e423f444a47c357279fd08430ebde5f38927e7b073a9cbfd2f7a020",
+      "flash_bytes": 46240,
+      "elf_parser": "passed",
+      "hex_match": true
+    },
+    "ZDT42_VISION": {
+      "file": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\MDK-ARM\\zdt42_vision\\xiaogongxun_vision.elf",
+      "sha256": "41382771fa70672e6756578d0f3a9d3815697fb1326c3106b33d63fa7dfef4ae",
+      "flash_bytes": 46248,
+      "elf_parser": "passed",
+      "hex_match": true
+    },
+    "ROBOT_CAN": {
+      "file": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl\\MDK-ARM\\robot_can\\xiaogongxun_robot.elf",
+      "sha256": "3a447d73262b92ce280809a2494b062508cd0cb9e84bec418ca6ed3b73c2a5e0",
+      "flash_bytes": 27256,
+      "elf_parser": "passed",
+      "hex_match": true
+    }
+  },
+  "mission_target_boot": "idle until explicit start",
+  "stack_bytes": 4096,
+  "last_build": "all 3 targets, 0 errors and 0 warnings (incremental); initial full build had 3 existing HAL Flash unused-Banks warnings",
+  "native_tests": "mission, block vision, actual line+PID, JS protocol to C profile hash interop, existing Hiwonder/host/UART regression passed",
+  "browser_test": "Edge mocked serial: teach/readback, 12 groups + hash, hardware startup gates, urgent stop while busy and input source isolation passed; desktop layout inspected",
+  "hardware_flashed_or_moved_by_agent": false,
+  "physical_action_positions": "not prefilled; must teach before hardware mission",
+  "vision_required_protocol": "Docs/联调/视觉侧联调协议V3.md",
+  "folder_organization": {
+    "date": "2026-12-02",
+    "application_and_firmware_hashes_unchanged": true,
+    "html_change": "documentation link only",
+    "validation": "navigation/configuration/links checked; previous business tests and build results retained"
+  },
+  "supersededBy": "Tests/UnifiedHost/verification.json",
+  "snapshotNotice": "Historical full-mission snapshot; current unified host and new firmware hashes are in supersededBy."
+}

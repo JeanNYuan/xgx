@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-02",
+  "changed": [
+    "Core/Inc/usart.h",
+    "Core/Src/usart.c",
+    "Core/Src/main.c",
+    "Core/Src/stm32f4xx_it.c",
+    "Core/Inc/stm32f4xx_it.h",
+    "Core/Inc/hiwonder_servo.h",
+    "DebugHost/index.html",
+    "DebugHost/device-monitor.js",
+    "README.md",
+    "Docs/设备/SG90夹爪整车调试.md",
+    "Docs/交接说明.md",
+    "Docs/设备/舵机接线与上位机调试.md",
+    "Tests/Hiwonder/usart.h",
+    "Tests/Hiwonder/uart-test.c"
+  ],
+  "new_route": "ID7 UART5 PC12_TX / PD2_RX",
+  "retired_route": "UART4 PC10/PC11 passive input in robot main",
+  "sg90": "PD15 unchanged; close800/open2000"
+}

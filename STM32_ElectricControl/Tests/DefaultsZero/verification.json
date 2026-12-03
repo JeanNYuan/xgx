@@ -1,0 +1,101 @@
+{
+  "recorded_utc": "2026-12-02T13:00:45.094898+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "tests": {
+    "Hiwonder": "PASS - actual UART/servo C source, host framing, ACK queue and device monitor",
+    "Mission": "PASS - actual group/vision/line drivers; only gimbal groups invalidated after zero",
+    "DefaultsZero": "PASS - supplied defaults, separate axis drafts, protocol30/37 and zero teach markers",
+    "DmZeroNative": "PASS - exact FE frame, feedback/disable/speed guards, single save, timeout, latch, no automatic enable",
+    "Browser": "PASS - actual unified app with mock serial, independent axis edits, zero button guards, teach invalidation and no repeated target overwrite",
+    "EmberProbe095": "PASS - actual loader parses normalized ELF; HEX matches 52984 program bytes; original program and debug data preserved"
+  },
+  "defaults": {
+    "translation_mm_s": 250,
+    "rotation_rad_s": 1.5,
+    "acceleration_mm_s2": 600,
+    "axis5": {
+      "pulses": 8000,
+      "rpm": 350,
+      "acceleration_level": 250,
+      "mode": "incremental"
+    },
+    "axis6": {
+      "pulses": 800,
+      "rpm": 350,
+      "acceleration_level": 250,
+      "mode": "incremental"
+    },
+    "gimbal": {
+      "position_rad": -2,
+      "speed_rad_s": 10
+    },
+    "servo7": {
+      "degrees": 140,
+      "duration_ms": 10
+    },
+    "sg90": {
+      "pulse_us": 800,
+      "duration_ms": 20
+    }
+  },
+  "hardware_operations": {
+    "connected_probe": false,
+    "flashed": false,
+    "moved_devices": false,
+    "zero_saved_on_hardware": false
+  },
+  "notes": [
+    "Screenshots use simulated feedback.",
+    "Existing taught values preserved; gimbal steps are marked for re-teaching when coordinate zero changes.",
+    "Gantry jog magnitude is not used as new absolute action position.",
+    "Line-follow speed remains 80mm/s."
+  ],
+  "sha256": {
+    "DebugHost\\action-groups.js": "0560a206a873e1973fde14d120dea774778d922c9ff018b088b62fba5b1ec43f",
+    "DebugHost\\app.js": "544e241ffc189437100a9c8f34379e9e670a724230cf7332a3d45461df89efbe",
+    "DebugHost\\debug-defaults.js": "66f5ec4acf98819bfb3b1432a6d87cf1a3e7fa1bc47fcfb0d7d6cab243558635",
+    "DebugHost\\dm-zero.js": "bfe71d39153421a1beb1df2fdc795260c877b7c18bee9a6816b6e2e29d379686",
+    "DebugHost\\gripper.js": "3fd193d4183515e1f3c0701b7d49b014b19c31656bd83181ddc4fb598e043d51",
+    "DebugHost\\index.html": "dc9a7fbc7b0025cbbf52e0c285efca41d4662fa620d75ad4f4353d5b59a16444",
+    "DebugHost\\mission-protocol.js": "8c268ed9f41bfca7b376f739c325a84a5279f8973f8db164734a617c68b63b4c",
+    "DebugHost\\protocol.js": "a3f13f25ec2d305b1e11ef1f5ed51de3ef48f0bbcc57bbcde8ade03da0390092",
+    "Core\\Inc\\dm4310.h": "8b213368d60a862fefce9d2c0050f9bb152eaf8b583bd965332ae84a79c7d826",
+    "Core\\Inc\\mission.h": "d77e6bb2b824530297079d2facfd16e42b5cd88f8d1cbb96a43958a5d001ea08",
+    "Core\\Inc\\robot_can.h": "39d6799b8761f4fda6eab3f7b41476a60e34795c63911d7c77fe692332201dd5",
+    "Core\\Src\\chassis.c": "3b5ac321791391a2a1a035b6c231eb17f2b67c975f0a17d4883c052f2faf37bb",
+    "Core\\Src\\debug_uart.c": "62b258b8cad6508e33ab3164616dace9782ccbe37a4ed62384157cfd21145406",
+    "Core\\Src\\dm4310.c": "2508e36c2b19622fb9cb5193d34ea6d625abd89180a2eb7d6a3d55ac8897d94f",
+    "Core\\Src\\mission.c": "bf7429eaea72173f394d84788095d592d532165fed92a7961646e9711bc00ec3",
+    "Core\\Src\\robot_can.c": "baa21811662d63a855059599997ae77254e340b365db3977394f6b31f90d8546",
+    "Tests\\DefaultsZero\\dm-zero-test.c": "81f87209dfa59ad848bd029a4ddc3ef1ceec2991ec579cb0f5033827c533ee15",
+    "Tests\\DefaultsZero\\host-defaults-test.cjs": "6bc5af24a14d1359b7f1572cd7f907527f129d1f7fb4a606a0f93d8649bb0282",
+    "Tests\\Hiwonder\\host-test.cjs": "5f907bd34fa44586d59eb2c394e1ceb1195b1454b39af5c570eab1bf4593ea6f",
+    "Tests\\Hiwonder\\uart-test.c": "a0b4cc65c2f553497c28915419dee4209c956b2c54787d0765be372cdeb33b21",
+    "Tests\\Mission\\mission-test.c": "cf11c215a3256323a34b8de10d1d70bae27c3021d0df75f196f0ceb5a7d55e44",
+    "Tests\\UnifiedHost\\browser-fixture.js": "1f9455d19fbb810308dea6e92678c6858f7ae58fff16fec4ea94555a21337752",
+    "Docs/设备/默认参数与云台零点.md": "48b5bc108755600b3039633bc16a3bead6ab0dbe19917711a4b3a5b318747a3e",
+    "Tests/DefaultsZero/运行验证.ps1": "8ee311e97dfe833d9992e42fce3710e71375ffa14c1b24e8d02a19433a6ae6a8",
+    "README.md": "ef571927a8c9d2cbcb0e951da19f06c3a66ded7645031abcf1993ed613520504",
+    "Docs/交接说明.md": "ee2fbd5b9e03eae5cdf6c4363add694a55968301e213c5229a0adf0d2beacae2",
+    "Docs/联调/统一上位机与动作组调试.md": "468a1de61602c5f6dcca71cd54f1693b5ad57a8a8a8821107185a30ad3b58bf4",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "f35fe946b1b091c0091819811bb98b7f167aaa0e3dc7fb2cbf6cd122fd99ccfe",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "eb6f9186932718276633281766afc32b48d7d179b6cdcdf6ac2006a47902db4f",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "0a06757ad5748c187d91089d34e8ceee079cfcee8dd5c62c58b9e91e6932721c"
+  },
+  "supersededBy": "Tests/DmTrajectory/verification.json"
+}

@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-02",
+  "recorded_utc": "2026-12-02T15:21:23.129111+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(7)\\xgx\\STM32_ElectricControl",
+  "close_us": 1500,
+  "open_us": 2500,
+  "frequency_hz": 50,
+  "default_duration_ms": 20,
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "builds": "ROBOT_MISSION/ROBOT_CAN/ZDT42_VISION: zero errors and warnings",
+  "checks": [
+    "actual gripper driver presets/ramp/disable native regression passed",
+    "existing Hiwonder/UART/Mission/default regression passed",
+    "actual unified page with mocked serial: close/open/default action step passed",
+    "actual EmberProbe ELF parser passed, 55168 program bytes match HEX, debug data preserved"
+  ],
+  "hardware_operations": false,
+  "saved_action_profiles": "preserved; old explicit pulse values require user edit",
+  "sha256": {
+    "Core/Inc/sg90_gripper.h": "2c9dbe66027f3ae7cf8b04947412d4ba8d64dfa17d91f874fbf30a59199404b7",
+    "Core/Src/robot_can.c": "c50f3019a5c7647f20fd309d600fe585a031df3a120ee86535d9d628fb611178",
+    "DebugHost/action-groups.js": "fa845e84c5f250561c9452c7c45311d5515738e1c37c2e27cf621f48c74c7400",
+    "DebugHost/debug-defaults.js": "2ab054ba1cce6c113edf159d9650a32be912121864c2b3feb208eeb6f5ead021",
+    "DebugHost/gripper.js": "00f0f53d87a9011d5a996ce518ef052598ab9fb2e592832e5dc7e7908a021833",
+    "DebugHost/index.html": "f325cf6d5a085669fc540480169fff51abd6bf0e0dbfc5db4c0d2cae9685dd5b",
+    "Docs/交接说明.md": "9783c4d7ff03df1563189d46381041c51f9c5a336c9a8b003e09e42d60e22bac",
+    "Docs/联调/统一上位机与动作组调试.md": "cf8a21a6c5a13b5af28b74257119b842e174e563709e92ed692b7be0200d45b6",
+    "Docs/设备/SG90夹爪整车调试.md": "dea480d503be11f179f8103eef22b97ca4bfeabbfe6f971da29c79d5e9343443",
+    "Docs/设备/默认参数与云台零点.md": "602ced69195680d4c6709c23485adf389d04bc22557967f1ec6cdca1fb323cd2",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "fe7a23989ea3c8c9c5a1aad056d1d6455a606df3942dde1e185209e084407b61",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "82f4319002f6ea6bc82cf7ca2bc5e9cb99b8a428fc6edbd8304c2edbe9a51398",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "12594aa348c62cce1f10de8dad55d93551eca2aabc57e42f87f175fdb80e4ba6",
+    "README.md": "118d7d4907fd65ecac3559e703b71b280b723da5765cfddb2cce4915ed789a6e",
+    "Tests/DefaultsZero/host-defaults-test.cjs": "141e95ae759a3fd6ad1455bb6e75f2b6f9463c7567a6b38ae9b90167332e8ce1",
+    "Tests/Gripper/driver-test.c": "7df4c422d4796dbb7164006f3156f52e4b05cdc06ba59b859c23a64fb101113c",
+    "Tests/Hiwonder/host-test.cjs": "2b0d324526899308b20ad4160df6e16a4dc8428121a42027ec8eeeb45845896a",
+    "Tests/UnifiedHost/browser-fixture.js": "8efb8338830c68ffd9fe22bffe9627f80959e6c9e6c269af9bbe2dfa79518f5e"
+  }
+}
