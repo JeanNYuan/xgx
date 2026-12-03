@@ -309,6 +309,7 @@ mid_align_cnt  = 0       # 第二块对准连续帧
 # the picture and the transmitted data are never out of sync.
 _tx_rect = None          # (x, y, w, h) of the reported target
 _tx_color = '?'          # color char actually reported to F407
+_ring_dbg_last = 0      # ring-stage diagnostic throttle
 
 
 def reset_session(session):
@@ -371,6 +372,13 @@ def handle_rx():
                 TARGET = tg
             ACTIVE = True
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
+            try:
+                with open(MID_LOG_PATH, "a") as f:
+                    f.write("%d PHASE_RX sid=%d ph=%d tg=%s mid=%d\n"
+                            % (time.ticks_ms(), SESSION, PHASE, TARGET,
+                               1 if MIDDLE_TRACK else 0))
+            except Exception:
+                pass
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
             # Ignore STOP for output: keep detecting/reporting so the red
@@ -547,7 +555,7 @@ def main():
     #   否则 Python 把它们当局部变量：AUTO_RUN 一进取料分支，
     #   第一帧读 locked_color 就抛 NameError，程序直接退出、屏幕不亮。
     global locked_color, align_cnt
-    global _tx_rect, _tx_color
+    global _tx_rect, _tx_color, _ring_dbg_last
     init()
     last_send = 0
     clock = time.clock()
@@ -616,7 +624,7 @@ def main():
                         dy = int(ry - GRAB_Y)
                         deg = math.degrees(math.atan(dx / F_PX))
                         deg_x100 = int(deg * 100)
-                        on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+                        on_target = (abs(deg_x100) <= 200 and abs(dx) <= 30 and abs(dy) <= 24)
                     else:
                         # fallback: solid block of TARGET color is also a valid ring center
                         blk = find_color(img, TARGET)
@@ -629,13 +637,23 @@ def main():
                             dy = int(ry - GRAB_Y)
                             deg = math.degrees(math.atan(dx / F_PX))
                             deg_x100 = int(deg * 100)
-                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 30 and abs(dy) <= 24)
 
+            _ring_dbg_ms = time.ticks_ms()
+            if PHASE >= 4 and time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500:
+                _ring_dbg_last = _ring_dbg_ms
+                try:
+                    with open(MID_LOG_PATH, "a") as f:
+                        f.write("%d RING rings=%d color=%s dx=%d dy=%d deg=%d on=%d\n"
+                                % (_ring_dbg_ms, len(rings) if TARGET in "RGB" else -1, color, dx, dy,
+                                   deg_x100, 1 if on_target else 0))
+                except Exception:
+                    pass
             # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
             dy = -dy
 
             # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
-            hold_n = ALIGN_HOLD_N if PHASE <= 3 else RING_HOLD_N
+            hold_n = ALIGN_HOLD_N if PHASE <= 3 else 2   # ring: dynamic pass, 2 frames
             if on_target:
                 align_cnt += 1
                 if align_cnt >= hold_n:
