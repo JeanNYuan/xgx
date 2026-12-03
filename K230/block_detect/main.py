@@ -50,9 +50,10 @@ AUTO_PHASE     = 1       # 1~3 取料：找最靠右未取物块
 # ---- 上电调试：第二块（中间块）轨迹记忆 + 颜色投票滤波 ----
 # 车一直前进：真实物块会连续出现很多帧后逐渐移出画面；
 # 只闪一两帧的通常是误识别/颜色抖动，直接丢掉，不计入物块序号。
-MID_MIN_FRAMES = 5       # 连续 >=5 帧才算一次真实经过（约 100ms@15fps）
+MID_MIN_FRAMES = 5       # 第一块需连续 >=5 帧才计数，过滤一闪而过的误检
+MID_SECOND_MIN_FRAMES = 2  # 回退检测到的新块=明确是第二块，2 帧即锁定，否则等 5 帧已过中心
 MID_MAX_GAP_MS = 350     # 丢失超过 350ms 认为当前物块已出画
-MID_SAME_PX    = 150     # 120mm/s 下物块每帧横移 40~50px，放宽避免同一块被拆成多段
+MID_SAME_PX    = 80      # 新块特征 = cx 大幅回退（上一块从右侧出画，新块从左侧进画）
 MID_CROSS_BAND = 30      # cx 进入中心 ±30px 即视为物块到达车正前方
 MID_HOLD_N     = 1       # 物块快速掠过中心，单帧确认即可（原 3 帧不可能满足）
 MID_TARGET_NO  = 2       # 第 2 次真实经过 = 中间那块
@@ -419,7 +420,10 @@ def mid_majority(votes):
 def mid_maybe_count(ep):
     """一段连续轨迹够长才计为一次真实经过；短闪直接丢弃。"""
     global mid_blocks_seen, mid_locked, mid_color
-    if ep is None or ep['counted'] or ep['frames'] < MID_MIN_FRAMES:
+    if ep is None or ep['counted']:
+        return
+    need = MID_SECOND_MIN_FRAMES if ep.get('backtrack') else MID_MIN_FRAMES
+    if ep['frames'] < need:
         return
     if mid_locked:
         return   # 已锁定第二块：后续经过不再计数，避免 seen=3 把自己解锁
@@ -441,13 +445,18 @@ def mid_update(img):
 
     if r is not None:
         cx, cy, key, blob = r
-        # 位置跳变过大或间隔太久 = 上一块已出画，这是新的一块
+        # 物块持续从画面左侧进入、向右移动出画，cx 单调递增；
+        # 只有「大幅回退」才说明上一块出画、新块从左侧重新进入。
+        # 不能用 abs(cx-上帧) 判新块：120mm/s 下同一块每帧就前进 20~30px，
+        # 而两块之间回退约 150px（293→144），用单向回退判据正好分开。
+        backtrack = (mid_episode is not None and
+                     cx < mid_episode['cx'] - MID_SAME_PX)
         expired = (mid_episode is None or
                    time.ticks_diff(now, mid_episode['last_ms']) > MID_MAX_GAP_MS or
-                   abs(cx - mid_episode['cx']) > MID_SAME_PX)
+                   backtrack)
         if expired:
             mid_episode = {'frames': 0, 'votes': {}, 'cx': cx, 'cy': cy,
-                           'last_ms': now, 'counted': False}
+                           'last_ms': now, 'counted': False, 'backtrack': backtrack}
         ep = mid_episode
         if ep['frames'] == 0:
             ep['cx'], ep['cy'] = cx, cy
