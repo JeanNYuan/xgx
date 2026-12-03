@@ -85,6 +85,11 @@ void SystemClock_Config(void);
    needs in order to have something to switch off. */
 #define CHASSIS_BOOT_MODE 1
 
+/* 上电第二块（中间块）接近模式：
+   1 = 120mm/s 循线前进，物块 K230 只盯第二块，对准后 F407 停车（当前调试用）
+   0 = 原行为：上电 360mm/s 纯巡线，物块视觉只在任务/action14 时启用 */
+#define MIDDLE_BLOCK_BOOT_APPROACH 1
+
 #if defined(CAN_BENCH_HSI16)
 static void CAN_Bench_ConfigureHsi16(void)
 {
@@ -187,10 +192,18 @@ int main(void)
 #if defined(ZDT42_VISION_TARGET)
   MX_USART3_UART_Init();   /* 巡线 K230 视觉板 PB10/PB11；USART1 保留给 debug */
   LineFollow_Init(&huart3);
-  LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
-  MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3：上电不启用，仅 action14 切入 */
+  MX_USART2_UART_Init();   /* 物块 K230 PA2/PA3 */
   BlockVision_Init(&huart2);
   Mission_Init();
+#if MIDDLE_BLOCK_BOOT_APPROACH
+  /* 上电 120mm/s 前进找第二块：巡线和物块视觉并行，只有第二块对准才停车。 */
+  BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
+  (void)LineFollow_SetSpeed(120.0f);
+  LineFollow_Start();
+  robot_can.vision_enabled = 1U;
+#else
+  LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
+#endif
 #elif defined(ROBOT_CAN_TARGET)
   /* Commands arrive from the dedicated debug UART or EmberProbe. */
 #elif CHASSIS_BOOT_MODE == 2

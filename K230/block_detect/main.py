@@ -35,9 +35,9 @@ DY_TOL_PX     = 8       # 纵向容差(px)：与 F407 的 BLOCK_DY_DEADZONE=8 �
 ALIGN_HOLD_N  = 3       # 对准条件连续 N 帧成立才置 aligned=1（防边界抖动）
 SEND_MS       = 20      # 流式上报节流(ms)
 
-# ---- 调试：每秒存一帧【原始】画面到 SD 卡（供现场图像分析，调完可关）----
-# 存的是画调试框之前的原始帧，颜色真实——专门用来分析蓝色漏检、两物块同框等场景。
-FRAME_SAVE_ENABLE  = True
+# ---- 调试：每秒存一帧【原始】画面到 SD 卡（现场图像分析用，默认关）----
+# 用户已看完帧图，调试结束关掉，避免 SD 卡写入拖慢识别。
+FRAME_SAVE_ENABLE  = False
 FRAME_SAVE_MS      = 1000          # 存帧间隔(ms)
 FRAME_SAVE_DIR     = "/sdcard/frames"
 
@@ -46,6 +46,15 @@ FRAME_SAVE_DIR     = "/sdcard/frames"
 AUTO_RUN       = True
 AUTO_SESSION   = 1       # 自动识别用的会话号（非0才会发 $P）
 AUTO_PHASE     = 1       # 1~3 取料：找最靠右未取物块
+
+# ---- 上电调试：第二块（中间块）轨迹记忆 + 颜色投票滤波 ----
+# 车一直前进：真实物块会连续出现很多帧后逐渐移出画面；
+# 只闪一两帧的通常是误识别/颜色抖动，直接丢掉，不计入物块序号。
+MID_MIN_FRAMES = 5       # 连续 >=5 帧才算一次真实经过（约 100ms@15fps）
+MID_MAX_GAP_MS = 350     # 丢失超过 350ms 认为当前物块已出画
+MID_SAME_PX    = 55      # 同一物块颜色跳变时的位置容差，超过则当成新物块
+MID_HOLD_N     = 3       # 第二块对准连续 N 帧才置 aligned
+MID_TARGET_NO  = 2       # 第 2 次真实经过 = 中间那块
 
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
 # 图纸上 3 个固定【彩色】虚线多层圆环 = 放置点：红环放红块、黄环放黄块、
@@ -271,10 +280,19 @@ taken = set()        # 已取走的颜色（取料阶段排除用）
 locked_color = None  # 当前锁定目标颜色（对准期间不跳目标）
 align_cnt = 0        # 连续对准帧计数
 
+# 第二块（中间块）轨迹跟踪状态；真正 $PHASE 到来后自动让位给任务模式
+MIDDLE_TRACK   = AUTO_RUN
+mid_episode    = None    # 当前可见物块的轨迹 {"frames","votes","cx","cy","last_ms","counted"}
+mid_blocks_seen = 0      # 已经确认的真实物块经过次数
+mid_locked     = False   # 是否已锁定第二块
+mid_color      = '?'     # 第二块颜色（投票结果）
+mid_align_cnt  = 0       # 第二块对准连续帧
+
 
 def reset_session(session):
     """新会话：清理识别/排除/对准状态；同会话重复 PHASE 不得调用。"""
     global SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
+    global MIDDLE_TRACK, mid_episode, mid_blocks_seen, mid_locked, mid_color, mid_align_cnt
     SESSION = session
     PHASE = 0
     TARGET = '?'
@@ -282,12 +300,19 @@ def reset_session(session):
     taken.clear()
     locked_color = None
     align_cnt = 0
+    MIDDLE_TRACK = False   # 真任务会话来了，退出上电第二块调试模式
+    mid_episode = None
+    mid_blocks_seen = 0
+    mid_locked = False
+    mid_color = '?'
+    mid_align_cnt = 0
     print(">>> 物块板新会话 session=%d，状态已清零" % session)
 
 
 def handle_rx():
     """接收 V3 $PHASE,<session>,<phase>,<target> 与 $STOP；兼容旧指令忽略。"""
     global rx_buf, SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
+    global MIDDLE_TRACK
     try:
         data = uart.read()
     except Exception:
@@ -323,6 +348,7 @@ def handle_rx():
                 PHASE = ph
                 TARGET = tg
             ACTIVE = True
+            MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
             # V3: STOP 只暂停输出，保留会话/排除/对准，供同会话恢复
@@ -343,6 +369,89 @@ def pick_block(img):
         if best is None or cx > best[0]:
             best = (cx, cy, key, blob)
     return best
+
+
+def mid_majority(votes):
+    """颜色投票去抖：一帧识别错色不影响最终颜色。"""
+    best, best_n = '?', -1
+    for key in "RGB":
+        n = votes.get(key, 0)
+        if n > best_n:
+            best, best_n = key, n
+    return best
+
+
+def mid_maybe_count(ep):
+    """一段连续轨迹够长才计为一次真实经过；短闪直接丢弃。"""
+    global mid_blocks_seen, mid_locked, mid_color
+    if ep is None or ep['counted'] or ep['frames'] < MID_MIN_FRAMES:
+        return
+    ep['counted'] = True
+    mid_blocks_seen += 1
+    if mid_blocks_seen == MID_TARGET_NO:
+        mid_locked = True
+        mid_color = mid_majority(ep['votes'])
+        print(">>> MID 锁定第 %d 块 color=%s frames=%d"
+              % (mid_blocks_seen, mid_color, ep['frames']))
+
+
+def mid_update(img):
+    """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
+    global mid_episode, mid_locked, mid_color, mid_align_cnt
+    now = time.ticks_ms()
+    r = find_rightmost_block(img)
+
+    if r is not None:
+        cx, cy, key, blob = r
+        # 位置跳变过大或间隔太久 = 上一块已出画，这是新的一块
+        expired = (mid_episode is None or
+                   time.ticks_diff(now, mid_episode['last_ms']) > MID_MAX_GAP_MS or
+                   abs(cx - mid_episode['cx']) > MID_SAME_PX)
+        if expired:
+            mid_episode = {'frames': 0, 'votes': {}, 'cx': cx, 'cy': cy,
+                           'last_ms': now, 'counted': False}
+        ep = mid_episode
+        if ep['frames'] == 0:
+            ep['cx'], ep['cy'] = cx, cy
+        else:
+            ep['cx'] = ep['cx'] * 0.7 + cx * 0.3
+            ep['cy'] = ep['cy'] * 0.7 + cy * 0.3
+        ep['last_ms'] = now
+        ep['frames'] += 1
+        ep['votes'][key] = ep['votes'].get(key, 0) + 1
+        mid_maybe_count(ep)
+    else:
+        if mid_episode is not None and time.ticks_diff(now, mid_episode['last_ms']) > MID_MAX_GAP_MS:
+            # 第二块没对准就出画了：重新武装，下一块再当第二块，避免锁死在错目标上
+            if mid_locked and mid_align_cnt < MID_HOLD_N:
+                mid_locked = False
+                mid_blocks_seen = MID_TARGET_NO - 1
+                mid_color = '?'
+                mid_align_cnt = 0
+            mid_episode = None
+
+    if not mid_locked or mid_episode is None:
+        mid_align_cnt = 0
+        return '?', 0, 0, 0, False, 8
+
+    ep = mid_episode
+    voted = mid_majority(ep['votes'])
+    if mid_color == '?':
+        mid_color = voted
+    color = mid_color
+    dx = int(ep['cx'] - GRAB_X)
+    dy = int(ep['cy'] - GRAB_Y)
+    deg = math.degrees(math.atan(dx / F_PX))
+    deg_x100 = int(deg * 100)
+    on = (abs(dx) <= 6 and abs(dy) <= 8 and abs(deg_x100) <= 300)
+    if on:
+        mid_align_cnt += 1
+        state = 2 if mid_align_cnt >= MID_HOLD_N else 1
+    else:
+        mid_align_cnt = 0
+        state = 1 if r is not None else 8
+    dy = -dy      # 6号电机方向反，沿用 V3 约定
+    return color, dx, dy, deg_x100, (state == 2), state
 
 
 def main():
@@ -372,57 +481,64 @@ def main():
         img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
         save_frame(img)           # ★存原始帧（画框前），颜色真实便于分析蓝色
         dx = dy = deg_x100 = 0
+        deg = 0.0
         color = '?'
         state = 8
         on_target = False
 
-        if PHASE <= 3:
-            # ---- 取料：找最靠右的未取物块；锁定后不跳色 ----
-            r = pick_block(img)
-            if r is not None:
-                cx, cy, key, blob = r
-                if locked_color is not None and key != locked_color:
-                    r = None   # 目标短暂丢失，优先等原目标回来，不换色冒充对准
-            if r is not None:
-                cx, cy, key, blob = r
-                if locked_color is None:
-                    locked_color = key
-                color = key
-                dx = int(cx - GRAB_X)
-                dy = int(cy - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                deg_x100 = int(deg * 100)
-                on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
+        if MIDDLE_TRACK:
+            # ---- 上电调试：只上报第二块（中间块），第一块仅用于计数 ----
+            color, dx, dy, deg_x100, aligned, state = mid_update(img)
+            deg = deg_x100 / 100.0
+            on_target = (state == 1 or state == 2)
         else:
-            # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
-            if TARGET in "RGB":
-                rings = find_rings(img, TARGET)
-                if rings:
-                    rx, ry, _ = rings[-1]   # 最右的未放置环
-                    color = TARGET
-                    dx = int(rx - GRAB_X)
-                    dy = int(ry - GRAB_Y)
+            if PHASE <= 3:
+                # ---- 取料：找最靠右的未取物块；锁定后不跳色 ----
+                r = pick_block(img)
+                if r is not None:
+                    cx, cy, key, blob = r
+                    if locked_color is not None and key != locked_color:
+                        r = None   # 目标短暂丢失，优先等原目标回来，不换色冒充对准
+                if r is not None:
+                    cx, cy, key, blob = r
+                    if locked_color is None:
+                        locked_color = key
+                    color = key
+                    dx = int(cx - GRAB_X)
+                    dy = int(cy - GRAB_Y)
                     deg = math.degrees(math.atan(dx / F_PX))
                     deg_x100 = int(deg * 100)
-                    on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
-
-        # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
-        dy = -dy
-
-        # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
-        hold_n = ALIGN_HOLD_N if PHASE <= 3 else RING_HOLD_N
-        if on_target:
-            align_cnt += 1
-            if align_cnt >= hold_n:
-                state = 2       # 已对准
+                    on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
             else:
-                state = 1       # 跟踪中
-        else:
-            align_cnt = 0
-            state = 8           # 丢失
-            color = '?'
-            dx = dy = deg_x100 = 0
-        aligned = (state == 2)
+                # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
+                if TARGET in "RGB":
+                    rings = find_rings(img, TARGET)
+                    if rings:
+                        rx, ry, _ = rings[-1]   # 最右的未放置环
+                        color = TARGET
+                        dx = int(rx - GRAB_X)
+                        dy = int(ry - GRAB_Y)
+                        deg = math.degrees(math.atan(dx / F_PX))
+                        deg_x100 = int(deg * 100)
+                        on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+
+            # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
+            dy = -dy
+
+            # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
+            hold_n = ALIGN_HOLD_N if PHASE <= 3 else RING_HOLD_N
+            if on_target:
+                align_cnt += 1
+                if align_cnt >= hold_n:
+                    state = 2       # 已对准
+                else:
+                    state = 1       # 跟踪中
+            else:
+                align_cnt = 0
+                state = 8           # 丢失
+                color = '?'
+                dx = dy = deg_x100 = 0
+            aligned = (state == 2)
 
         # 取料对准且尚未被取走时，记录本阶段锁定的颜色（下一 PHASE 到达后由 handle_rx 清 locked_color，
         # 这里把它加入 taken 的时刻放在 PHASE 推进时，见 handle_rx 中 PHASE 变化分支）
@@ -433,10 +549,16 @@ def main():
 
         if DEBUG_MODE:
             order, slots = detect(img)   # detect 返回 (order, slots)，order 已是 str
-            draw_debug(img, slots, order, dx, dy, deg_x100 / 100.0, aligned)
+            draw_debug(img, slots, order, dx, dy, deg, aligned)
+            if MIDDLE_TRACK:
+                img.draw_string(4, 70, "MID seen:%d lock:%d"
+                                % (mid_blocks_seen, 1 if mid_locked else 0),
+                                color=(255, 255, 0), scale=1.5)
             Display.show_image(img)
-        print("fps:%.1f ph:%d target:%s color:%s dx:%d dy:%d deg:%d aligned:%d state:%d taken:%s"
-              % (clock.fps(), PHASE, TARGET, color, dx, dy, deg_x100, 1 if aligned else 0, state, "".join(sorted(taken))))
+        print("fps:%.1f ph:%d mid:%d lock:%d target:%s color:%s dx:%d dy:%d deg:%d aligned:%d state:%d taken:%s"
+              % (clock.fps(), PHASE, mid_blocks_seen, 1 if mid_locked else 0,
+                 TARGET, color, dx, dy, deg_x100, 1 if aligned else 0, state,
+                 "".join(sorted(taken))))
 
 
 if __name__ == "__main__":
