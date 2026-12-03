@@ -111,7 +111,8 @@ static uint32_t middle_ring_align_ms; /* 红环对准停稳时刻，0=未完成 
 /* 0x23 联调遥测 payload+156：bit0 物块就绪 bit1 已起步 bit2 巡线有帧，
    bit3~4 中间块阶段(0接近/1对准中/2已停稳)，
    byte1 巡线帧数低8位，byte2 物块帧数低8位，byte3 RUN 发送数低8位。 */
-volatile uint32_t middle_watch_debug;
+/* definition lives in control_mode.c (teammate's ControlMode work); reference it here. */
+extern volatile uint32_t middle_watch_debug;
 #endif
 
 #if defined(CAN_BENCH_HSI16)
