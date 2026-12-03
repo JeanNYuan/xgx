@@ -133,26 +133,12 @@ static void Hold(LineFollowState state)
     }
 }
 
-/* 十字事件：确认即停车。
-   ★只停底盘、不调 LineFollow_Pause()：Pause 会发 $STOP 让 K230 running=False
-   停止采图发帧，视觉断流。这里直接 Chassis_Stop 清速度 + armed=false 停用转向，
-   视觉照常跑（后续若需继续巡线，重新 LineFollow_Start 即可）。 */
+/* Cross event: cross detection abandoned (2026-12-03). K230 no longer
+   reports $CROSS/flags.bit0; this only counts if a stale frame has it and
+   NEVER stops the chassis. Kept for protocol compatibility. */
 static void OnCross(void)
 {
     ++line_follow.cross_count;
-    if (!armed)
-    {
-        return;   /* 握手阶段不误停 */
-    }
-    armed = false;
-    run_sent = false;
-    ResetSteering();
-    Chassis_Stop();
-    line_follow.steer = 0;
-    line_follow.target_vx_mm_s = 0.0f;
-    line_follow.target_vy_mm_s = 0.0f;
-    line_follow.target_omega_rad_s = 0.0f;
-    line_follow.state = LINE_FOLLOW_CROSS;
 }
 
 static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)

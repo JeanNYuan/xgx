@@ -103,7 +103,11 @@ ERROR_SMOOTH_NUM = 100   # 100% =
 ERROR_SMOOTH_DEN = 100
 
 # ----  F407 ----
-IGNORE_CROSS         = False  # False= $CROSS + flags.bit0F407 True=
+# ABANDON cross detection (user request 2026-12-03): IGNORE_CROSS=True.
+# Line following is a pure revert of the working version; no $CROSS, no
+# flags.bit0. We still compute line_straight and report it on flags.bit2 so
+# F407 can detect "curve finished -> straight" to trigger slow-down + camera.
+IGNORE_CROSS         = True
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
@@ -968,7 +972,11 @@ def get_line_state(img, cam_w, cam_h, layout):
             else:
                 line_x = _last_line_x   # 
 
-    hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
+    # Cross detection abandoned: skip horizontal-band scan to save CPU/fps.
+    if IGNORE_CROSS:
+        hline_bands = []
+    else:
+        hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
     # 
@@ -1507,7 +1515,10 @@ def run_refcar(pl, uart, proto):
             elif smooth_error_px < -ERROR_PX_MAX:
                 smooth_error_px = -ERROR_PX_MAX
             latest_error_px = int(smooth_error_px)
+            # flags: bit0=cross(always 0 now), bit1=lost, bit2=straight
             latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
+            if line_state["line_straight"]:
+                latest_flags |= 4
 
             # SD /
             # 6 steer  error_px

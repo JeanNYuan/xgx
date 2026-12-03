@@ -85,26 +85,28 @@ void SystemClock_Config(void);
    needs in order to have something to switch off. */
 #define CHASSIS_BOOT_MODE 1
 
-/* 上电第二块（中间块）接近模式：
-   1 = 不跑巡线，底盘低速(120mm/s)直行，物块 K230 只盯第二块，对准后 F407 停车
-   0 = 单独测巡线：上电 360mm/s 纯巡线，遇十字由 OnCross 停车（含 2s CD）；
-       物块视觉只在任务/action14 时启用。当前切到此模式做巡线+十字联调。 */
-#define MIDDLE_BLOCK_BOOT_APPROACH 0
+/* 圆环任务模式（原"第二块接近"入口改为巡线触发）：
+   巡线 360 → 过 MIDDLE_TRIGGER_CURVES 个弯 → 回到直道稳定 0.5s
+   → 降速 120 + 开右侧物块 K230 → 圆环进中心带停车 → 复用物块闭环对准
+   → 对准停稳保持 5s → 恢复 360 巡线。
+   0 = 纯巡线测试。
+   前提：K230 巡线板已放弃十字检测，但每帧在 flags.bit2 上报"直道"标志。 */
+#define MIDDLE_BLOCK_BOOT_APPROACH 1
 
 #if MIDDLE_BLOCK_BOOT_APPROACH
-/* 上电先静止 5 秒等 K230 开机；放行条件 = 物块板收到有效 $P。
-   巡线 K230 是被动设备，5 秒后由 F407 主动发 $RUN 唤醒并保持运行，
-   但它的 STEER 帧不作为放行条件（主循环 armed=false，不接管底盘）。 */
-#define MIDDLE_BOOT_WAIT_MS      5000U
-#define MIDDLE_RUN_RETRY_MS       500U
-#define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板有效 $P 帧 = 摄像头已跑起来 */
-#define MIDDLE_AFTER_ALIGN_MS     5000U /* 对准停稳后保持 5 秒，再恢复巡线 */
-static bool middle_started;
-static bool middle_block_ready;
-static uint32_t middle_last_run_ms;
-static uint32_t middle_align_done_ms; /* 对准完成时刻，0=未完成；5秒后恢复巡线 */
-static bool middle_line_resumed;      /* 已恢复巡线，进入正常巡线阶段 */
-static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
+#define MIDDLE_TRIGGER_CURVES       2U      /* 过几个弯后触发圆环任务 */
+#define MIDDLE_STRAIGHT_CONFIRM_MS  500U    /* 直道稳定多久算"回到直道" */
+#define MIDDLE_AFTER_ALIGN_MS       5000U   /* 对准停稳后保持 5s 再恢复巡线 */
+#define MIDDLE_APPROACH_SPEED       120.0f  /* 触发后巡线降速 */
+#define MIDDLE_LINE_SPEED           360.0f  /* 恢复巡线速度 */
+
+static uint8_t  middle_curve_count;       /* 已完成弯道数 */
+static bool     middle_in_curve;          /* 当前在弯道 */
+static uint32_t middle_straight_since_ms; /* 进入直道时刻，0=不在直道 */
+static bool     middle_triggered;         /* 已触发降速+开摄像头 */
+static bool     middle_align_done;        /* 圆环已对准停稳 */
+static uint32_t middle_align_done_ms;
+static bool     middle_line_resumed;      /* 已恢复 360 巡线 */
 #endif
 
 #if defined(ZDT42_VISION_TARGET)
@@ -220,9 +222,9 @@ int main(void)
   BlockVision_Init(&huart2);
   Mission_Init();
 #if MIDDLE_BLOCK_BOOT_APPROACH
-  /* 上电先不动：等 5 秒 + 两块 K230 握手成功，主循环才给 120mm/s 直行速度。 */
-  BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
-  robot_can.vision_enabled = 0U;
+  /* 上电直接 360 巡线；巡线中检测过弯/直道，满足条件再降速开物块摄像头。 */
+  LineFollow_Start();
+  robot_can.vision_enabled = 1U;
 #else
   LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
 #endif
@@ -254,48 +256,39 @@ int main(void)
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
 #if MIDDLE_BLOCK_BOOT_APPROACH
-    /* 上电第二块接近 → 对准 → 恢复巡线 全流程：
-       1) 先静止 5 秒等 K230 开机；
-       2) 5 秒后每 500ms 发 $RUN 唤醒巡线 K230（被动设备），但不用它的帧当放行条件；
-       3) 物块板收到有效 $P 就放行 120mm/s 直行；
-       4) 第二块进中心带 → 停车 → 复用物块闭环自动对准；
-       5) 对准停稳后保持 5 秒（供后续云台/夹爪操作预留），
-          随后关物块视觉、恢复 360mm/s 正常巡线；
-       6) 巡线中遇到十字 → OnCross() 停车。 */
+    /* 巡线 → 过弯 → 回直道 → 降速120+开物块摄像头 → 对齐圆环 → 停5s → 恢复360。
+       直道/弯道由 K230 巡线板 flags.bit2 提供（放弃十字检测后仅上报此位）。
+       状态: 0=360巡线数弯  1=120巡线等圆环  2=物块对准中  3=已恢复360 */
     uint32_t now = HAL_GetTick();
+    const uint8_t MIDDLE_STRAIGHT_FLAG = 0x04U;
+
     if (middle_line_resumed)
     {
-        /* 正常巡线：armed=true，LineFollow_Update 接管底盘，遇十字由 OnCross 停。 */
-        LineFollow_Update();
+        /* 恢复 360 巡线，走完剩余赛道。 */
+        if (robot_can.vision_enabled)
+        {
+            LineFollow_Update();
+        }
     }
-    else if (now >= MIDDLE_BOOT_WAIT_MS)
+    else if (middle_triggered)
     {
-        if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
+        /* 已降速 120 并开物块摄像头：继续巡线接近，等圆环进中心带。
+           BlockVision 检测到 state=2 会 Chassis_Stop 并置 vision_enabled=0，
+           随后切自动对准（dx->底盘前后, dy->6号龙门架）。 */
+        if (robot_can.vision_enabled)
         {
-            middle_last_run_ms = now;
-            LineFollow_SendRun();   /* 保持巡线板运行，恢复时可直接接管 */
+            LineFollow_Update();
         }
-        /* armed=false：只解析/计数，不接管底盘。 */
-        LineFollow_Update();
-        if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
+        if (!middle_align_done && BlockVision_MiddleStage() == 2U)
         {
-            middle_block_ready = true;
-        }
-        if (!middle_started && middle_block_ready)
-        {
-            (void)Chassis_SetVelocity(&middle_velocity);
-            middle_started = true;
-        }
-        /* 对准停稳：记录时刻；BlockVision 内部已冻结底盘与龙门架。 */
-        if (!middle_align_done_ms && BlockVision_MiddleStage() == 2U)
-        {
+            middle_align_done = true;
             middle_align_done_ms = now;
             Chassis_Stop();
         }
-        /* 停满 5 秒：关物块视觉避免与巡线抢底盘，再恢复巡线。 */
-        if (middle_align_done_ms && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
+        if (middle_align_done && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
         {
             BlockVision_SetEnabled(false);
+            LineFollow_SetSpeed(MIDDLE_LINE_SPEED);
             LineFollow_Start();
             robot_can.vision_enabled = 1U;
             middle_line_resumed = true;
@@ -303,24 +296,68 @@ int main(void)
     }
     else
     {
-        Chassis_Stop();
+        /* 360 巡线：用 flags.bit2 数"弯道完成"(回直道稳定 0.5s)。 */
+        if (robot_can.vision_enabled)
+        {
+            LineFollow_Update();
+        }
+        if (line_follow.received_frames > 0U)
+        {
+            bool straight = ((line_follow.flags & MIDDLE_STRAIGHT_FLAG) != 0U);
+            if (!straight)
+            {
+                middle_in_curve = true;
+                middle_straight_since_ms = 0U;
+            }
+            else
+            {
+                if (middle_in_curve)
+                {
+                    if (middle_straight_since_ms == 0U)
+                    {
+                        middle_straight_since_ms = now;
+                    }
+                    else if ((now - middle_straight_since_ms) >= MIDDLE_STRAIGHT_CONFIRM_MS)
+                    {
+                        /* 确认回到直道 = 一个弯道完成。 */
+                        middle_in_curve = false;
+                        middle_straight_since_ms = 0U;
+                        if (middle_curve_count < 255U)
+                        {
+                            ++middle_curve_count;
+                        }
+                        if (middle_curve_count >= MIDDLE_TRIGGER_CURVES)
+                        {
+                            /* 触发：降速 120 + 开右侧物块摄像头盯圆环。 */
+                            (void)LineFollow_SetSpeed(MIDDLE_APPROACH_SPEED);
+                            BlockVision_EnableMiddleWatch(1U);
+                            middle_triggered = true;
+                        }
+                    }
+                }
+                else
+                {
+                }
+            }
+        }
     }
     middle_watch_debug =
-        (middle_block_ready ? 1U : 0U) |
-        (middle_started ? 2U : 0U) |
+        (middle_triggered ? 1U : 0U) |
+        (middle_align_done ? 2U : 0U) |
         (line_follow.received_frames >= 3U ? 4U : 0U) |
-        ((middle_line_resumed ? 3U : (BlockVision_MiddleStage() & 3U)) << 3) |
+        ((middle_line_resumed ? 3U :
+          (middle_triggered ? (middle_align_done ? 2U : 1U) : 0U)) << 3) |
         ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
         ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
-        ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
+        ((middle_curve_count < 255U ? middle_curve_count : 255U) << 24);
 #else
-    /* 单独测巡线：上电 360mm/s 巡线，遇十字 OnCross 停车（含 2s CD）。
+    /* 单独测巡线：上电 360mm/s 巡线。
        Mission 取放阶段会 PauseVision 让出底盘；手动接管时 vision_enabled=0。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
-    /* 让上位机 0x23 显示"巡线中(遇十字停)"，帧数/RUN 数照常上报。 */
+    /* 让上位机 0x23 显示"巡线中"，帧数/RUN 数照常上报。 */
     middle_watch_debug =
         4U |                                            /* bit2 巡线有帧 */
         (3U << 3) |                                     /* 阶段3=巡线中 */
