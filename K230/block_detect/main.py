@@ -497,8 +497,18 @@ def mid_update(img):
         # 而两块之间回退约 150px（293→144），用单向回退判据正好分开。
         # After locking the 2nd block, freeze the target: a later block
         # entering from the left must NOT backtrack-steal the locked one.
+        # New block detection: either a big cx retreat (same color) OR a
+        # color change with a small retreat. The latter matters when block A
+        # exits at cx~297 and block B enters at cx~278 (only 19px retreat):
+        # with the old 80px threshold B was counted as A's continuation and
+        # the following red block got mistaken for the 2nd block.
+        ep_votes = mid_episode['votes'] if mid_episode is not None else {}
+        ep_color = max(ep_votes, key=ep_votes.get) if ep_votes else '?'
+        color_changed = (mid_episode is not None and ep_color != '?' and
+                         key != ep_color)
         backtrack = (not mid_locked and mid_episode is not None and
-                     cx < mid_episode['cx'] - MID_SAME_PX)
+                     (cx < mid_episode['cx'] - MID_SAME_PX or
+                      (color_changed and cx < mid_episode['cx'] - 10)))
         expired = (mid_episode is None or
                    time.ticks_diff(now, mid_episode['last_ms']) > MID_MAX_GAP_MS or
                    backtrack)
