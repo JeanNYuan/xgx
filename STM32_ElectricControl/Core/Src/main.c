@@ -107,6 +107,7 @@ void SystemClock_Config(void);
 static uint8_t  middle_phase;             /* 0上电等K230 1巡线数弯 2接近 3对准停5s 4恢复巡线 */
 static uint32_t middle_last_run_ms;       /* 上次发 $RUN 时刻 */
 static bool     middle_block_ready;       /* 物块板已收到 >=3 帧 $P */
+static bool     middle_approach_inited;   /* 接近阶段初始化(Pause/开摄像头)是否已做一次 */
 static bool     middle_started;           /* 已放行 120 直行 */
 static uint8_t  middle_curve_count;       /* 已完成弯道数 */
 static bool     middle_in_curve;          /* 当前在弯道 */
@@ -318,25 +319,29 @@ int main(void)
         break;
 
     case 2: /* 接近：停巡线 + 开右侧物块摄像头；等物块板 $P 帧起来才放行 120 直行 */
-        if (!middle_started)
+        /* ★初始化只做一次：Pause/EnableMiddleWatch 每帧重调会把物块视觉状态
+           (phase_seen/processed/aligned_count) 反复清零，导致永远到不了 state=2。 */
+        if (!middle_approach_inited)
         {
-            /* 首次进入：停巡线接管、开物块摄像头、保持发 $RUN 让巡线板别停 */
-            LineFollow_Pause();
-            BlockVision_EnableMiddleWatch(1U);
-            if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
-            {
-                middle_last_run_ms = now;
-                LineFollow_SendRun();
-            }
-            if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
-            {
-                middle_block_ready = true;
-            }
-            if (middle_block_ready)
-            {
-                (void)Chassis_SetVelocity(&middle_velocity);  /* 放行 120 直行 */
-                middle_started = true;
-            }
+            LineFollow_Pause();                  /* 停巡线接管底盘(只一次) */
+            BlockVision_EnableMiddleWatch(1U);   /* 开物块摄像头盯圆环(只一次) */
+            middle_approach_inited = true;
+        }
+        /* 保持发 $RUN 让巡线板别停(恢复时可直接接管) */
+        if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
+        {
+            middle_last_run_ms = now;
+            LineFollow_SendRun();
+        }
+        if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
+        {
+            middle_block_ready = true;
+        }
+        /* 物块摄像头起来了才放行 120 直行(只设一次，避免覆盖后续对准停车) */
+        if (!middle_started && middle_block_ready)
+        {
+            (void)Chassis_SetVelocity(&middle_velocity);
+            middle_started = true;
         }
         /* 圆环进中心带(state=2)：BlockVision 内部已停车并切闭环对准 */
         if (middle_started && BlockVision_MiddleStage() == 2U && middle_align_done_ms == 0U)
