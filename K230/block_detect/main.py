@@ -129,7 +129,13 @@ def detect(img):
         if dists[i] > SLOT_TOL or i in slots:
             continue
         slots[i] = (key, cx, cy, blob)
-    order = "".join(slots.get(i, ("?", 0, 0))[0] for i in range(3))
+    # ★ 用显式 list 构造：MicroPython 的 str.join() 对生成器不稳定（会抛
+    #   "join expects a list of str/bytes objects"），先聚成 list of str 再 join。
+    order_chars = []
+    for i in range(3):
+        entry = slots.get(i)
+        order_chars.append(entry[0] if entry is not None else "?")
+    order = "".join(order_chars)
     return order, slots
 
 
@@ -292,7 +298,11 @@ def main():
         handle_rx()
 
         if not SESSION or not ACTIVE:
-            # 待命/STOP：不采图不识别，不发旧控制帧，只留轻量响应
+            # 待命/STOP：不识别、不发旧控制帧，但仍采图显示——上电就能看到画面，不再黑屏
+            if DEBUG_MODE:
+                img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
+                draw_debug(img, {}, "???", 0, 0, 0.0, False)
+                Display.show_image(img)
             time.sleep_ms(5)
             continue
 
