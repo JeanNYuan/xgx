@@ -441,6 +441,21 @@ def mid_update(img):
     """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
     global mid_episode, mid_locked, mid_color, mid_align_cnt
     now = time.ticks_ms()
+    # Compatibility: after the blue middle block has been centered once
+    # (mid_align_cnt > 0 -> pickup done), a red block / red ring at the grab
+    # center is treated as the red drop-ring target. Report red state=2 so
+    # F407 stops even when $PHASE,4,R never arrives and MIDDLE_TRACK stays on.
+    red = None
+    if mid_align_cnt > 0:
+        red = find_color(img, 'R')
+    if red is not None:
+        rx, ry = red[0], red[1]
+        rdx = int(rx - GRAB_X)
+        rdy = int(ry - GRAB_Y)
+        if abs(rdx) <= MID_CROSS_BAND and abs(rdy) <= DY_TOL_PX * 3:
+            rdy = -rdy      # 6号电机方向反，与 V3 约定一致
+            mid_log("RED_RING", (rx, ry, 'R', red[4]), 2)
+            return 'R', rdx, rdy, 0, True, 2
     r = find_rightmost_block(img)
 
     if r is not None:
