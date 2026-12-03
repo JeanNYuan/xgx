@@ -52,14 +52,15 @@ AUTO_PHASE     = 1       # 1~3 取料：找最靠右未取物块
 # 只闪一两帧的通常是误识别/颜色抖动，直接丢掉，不计入物块序号。
 MID_MIN_FRAMES = 5       # 连续 >=5 帧才算一次真实经过（约 100ms@15fps）
 MID_MAX_GAP_MS = 350     # 丢失超过 350ms 认为当前物块已出画
-MID_SAME_PX    = 55      # 同一物块颜色跳变时的位置容差，超过则当成新物块
-MID_HOLD_N     = 3       # 第二块对准连续 N 帧才置 aligned
+MID_SAME_PX    = 150     # 120mm/s 下物块每帧横移 40~50px，放宽避免同一块被拆成多段
+MID_CROSS_BAND = 30      # cx 进入中心 ±30px 即视为物块到达车正前方
+MID_HOLD_N     = 1       # 物块快速掠过中心，单帧确认即可（原 3 帧不可能满足）
 MID_TARGET_NO  = 2       # 第 2 次真实经过 = 中间那块
 
 # ---- 上电调试日志：落盘 SD 卡，拔卡即可看第二块跟踪为什么没停 ----
 # 每 200ms 一行状态；锁定第二块 / 上报对准(state=2) 时立即写事件行。
 MID_LOG_ENABLE = True
-MID_LOG_MS     = 200
+MID_LOG_MS     = 100
 MID_LOG_PATH   = "/sdcard/mid_debug.log"
 _mid_log_last  = 0
 
@@ -393,11 +394,14 @@ def mid_log(tag, r, state):
         cx, cy, key = r[0], r[1], r[2]
     ep = mid_episode
     epf = ep['frames'] if ep is not None else 0
+    votes = ""
+    if ep is not None:
+        votes = "".join("%s%d " % (k, ep['votes'].get(k, 0)) for k in "RGB" if ep['votes'].get(k, 0))
     try:
         with open(MID_LOG_PATH, "a") as f:
-            f.write("%d %s seen=%d lock=%d color=%s raw=%s cx=%d cy=%d epf=%d align=%d state=%d\n"
+            f.write("%d %s seen=%d lock=%d color=%s raw=%s cx=%d cy=%d epf=%d align=%d state=%d votes=[%s]\n"
                     % (now, tag, mid_blocks_seen, 1 if mid_locked else 0,
-                       mid_color, key, cx, cy, epf, mid_align_cnt, state))
+                       mid_color, key, cx, cy, epf, mid_align_cnt, state, votes))
     except Exception:
         pass
 
@@ -417,6 +421,8 @@ def mid_maybe_count(ep):
     global mid_blocks_seen, mid_locked, mid_color
     if ep is None or ep['counted'] or ep['frames'] < MID_MIN_FRAMES:
         return
+    if mid_locked:
+        return   # 已锁定第二块：后续经过不再计数，避免 seen=3 把自己解锁
     ep['counted'] = True
     mid_blocks_seen += 1
     if mid_blocks_seen == MID_TARGET_NO:
@@ -476,10 +482,13 @@ def mid_update(img):
     dy = int(ep['cy'] - GRAB_Y)
     deg = math.degrees(math.atan(dx / F_PX))
     deg_x100 = int(deg * 100)
-    on = (abs(dx) <= 6 and abs(dy) <= 8 and abs(deg_x100) <= 300)
+    # 120mm/s 直行时物块约 200ms 就掠过画面，要求“停在中心 ±6/±8 连续 3 帧”
+    # 在物理上不可能满足（日志实测 cx 每帧跳 40~50px）。改为横向进入中心带
+    # 即视为到达车正前方，单帧确认，否则 F407 永远收不到 state=2。
+    on = (abs(dx) <= MID_CROSS_BAND)
     if on:
         mid_align_cnt += 1
-        state = 2 if mid_align_cnt >= MID_HOLD_N else 1
+        state = 2          # 立即上报；F407 收到即停车，物块此时正在中心
     else:
         mid_align_cnt = 0
         state = 1 if r is not None else 8
