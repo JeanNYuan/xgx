@@ -1364,14 +1364,15 @@ def run_refcar(pl, uart, proto):
                     print(">>> 十字事件 #%d 确认 y=%d run=%d seen=%d jitter=%.1f"
                           % (cross_count, selected["y"], selected["strength"],
                              selected["seen"], selected["jitter"]))
-                    # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
+                    # ★只发 $CROSS 文本帧让主控计数。
+                    #   2026-12-03 10:50 删掉原来强制发的 proto.error(0,0x01)：
+                    #   那帧 error=0 会让 F407 瞬间直行打乱转向（弯道甩出去），
+                    #   而且 F407 十字已改成只计数不停车，不再需要它。
                     try:
                         uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
-                        uart.write(proto.error(0, 0x01))  # 十字当下直行，flags.bit0=1
                     except Exception:
                         pass
-                    # ★不自停：继续采图发 STEER。主控收到 $CROSS 后会独占底盘
-                    #   执行停车流程，期间忽略这里发的 STEER。
+                    # ★不自停：继续采图发正常 STEER（带真实误差），巡线不中断。
             else:
                 cross_start_ms = 0
                 cross_track = None
