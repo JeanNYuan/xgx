@@ -358,6 +358,12 @@ def handle_rx():
                 TARGET = tg
             ACTIVE = True
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
+            try:
+                with open(MID_LOG_PATH, "a") as f:
+                    f.write("%d PHASE_RECV session=%d phase=%d target=%s\n"
+                            % (time.ticks_ms(), SESSION, PHASE, TARGET))
+            except Exception:
+                pass
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
             # Ignore STOP for output: keep detecting/reporting so the red
@@ -550,23 +556,21 @@ def main():
         state = 8
         on_target = False
 
-        # ---- Simplified detection: always watch BOTH red ring and blue block.
-        # Red target at grab center -> report red state=2 (car stops for ring).
-        # Otherwise blue block -> report state=2 when it crosses center.
-        # No PHASE / MIDDLE_TRACK / STOP / hold-counter flags: they froze the
-        # board after the blue block was done and it never reported the ring.
-        red = find_color(img, 'R')
-        target_r = None
-        if red is not None and abs(red[0] - GRAB_X) <= MID_CROSS_BAND and abs(red[1] - GRAB_Y) <= DY_TOL_PX * 3:
-            target_r = red
-        if target_r is not None:
-            color = 'R'
-            dx = int(target_r[0] - GRAB_X)
-            dy = int(target_r[1] - GRAB_Y)
-            deg = math.degrees(math.atan(dx / F_PX))
-            deg_x100 = int(deg * 100)
-            state = 2
-            mid_log("RED_RING", (target_r[0], target_r[1], 'R', target_r[4]), 2)
+        # ---- Pickup stage (PHASE<=3): watch the blue middle block.
+        # Ring stage (PHASE>=4): watch ONLY the red ring/block, no blue fallback.
+        if PHASE >= 4:
+            red = find_color(img, 'R')
+            if red is not None:
+                color = 'R'
+                dx = int(red[0] - GRAB_X)
+                dy = int(red[1] - GRAB_Y)
+                deg = math.degrees(math.atan(dx / F_PX))
+                deg_x100 = int(deg * 100)
+                state = 2 if abs(dx) <= MID_CROSS_BAND else 1
+                if state == 2:
+                    mid_log("RED_RING", (red[0], red[1], 'R', red[4]), 2)
+            else:
+                state = 8
         else:
             blk = find_color(img, 'B')
             if blk is not None:
