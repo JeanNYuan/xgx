@@ -253,6 +253,21 @@ def find_rings(img, key):
     return rings
 
 
+def find_color_loose(img, key, area=RING_AREA_MIN):
+    """Loose colored target for ring stage: biggest blob of the color, no
+    circularity/shape filter. A fast-moving dashed ring blurs into an arc or
+    a solid patch, so find_color()'s shape gate rejects it; centroid is enough."""
+    blobs = img.find_blobs(LAB_TH[key], area_threshold=area, merge=True,
+                           margin=RING_MERGE_MARGIN)
+    best = None
+    for b in blobs:
+        if best is None or b.pixels() > best.pixels():
+            best = b
+    if best is None:
+        return None
+    return best.cx(), best.cy(), best.w(), best.h(), best
+
+
 def draw_debug(img, slots, order, dx, dy, deg, aligned, tx_rect=None,
                tx_color='?', state=8):
     for i, sx in enumerate(SLOT_X):
@@ -615,8 +630,9 @@ def main():
                         deg_x100 = int(deg * 100)
                         on_target = (abs(deg_x100) <= 200 and abs(dx) <= 30 and abs(dy) <= 24)
                     else:
-                        # fallback: solid block of TARGET color is also a valid ring center
-                        blk = find_color(img, TARGET)
+                        # fallback: any red target (dashed ring blurred into a
+                        # patch at speed) is valid; use its centroid as center.
+                        blk = find_color_loose(img, TARGET)
                         if blk is not None:
                             rx, ry = blk[0], blk[1]
                             _tx_rect = blk[4].rect()
