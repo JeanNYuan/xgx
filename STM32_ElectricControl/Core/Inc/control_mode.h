@@ -1,13 +1,40 @@
 #ifndef CONTROL_MODE_H
 #define CONTROL_MODE_H
 #include <stdint.h>
-enum {CONTROL_MANUAL=0,CONTROL_LINE=1,CONTROL_AUTO=2,CONTROL_GROUP=3,CONTROL_ALIGN=4};
-typedef struct {uint32_t mode,stage,revision,changed_ms,wait_ms,reason;float approach_speed,cruise_speed;} ControlModeStatus;
+
+/* Values are wire-compatible with the existing host telemetry. */
+enum
+{
+    CONTROL_MANUAL = 0,
+    CONTROL_LINE,
+    CONTROL_AUTO,
+    CONTROL_GROUP,
+    CONTROL_ALIGN
+};
+typedef enum
+{
+    AUTO_IDLE = 0,
+    AUTO_WAIT_VISION,
+    AUTO_APPROACH_BLOCK,
+    AUTO_ALIGN_BLOCK,
+    AUTO_HOLD_BLOCK,
+    AUTO_FOLLOW_RING,
+    AUTO_ALIGN_RING,
+    AUTO_FINISHED
+} AutoStage;
+typedef struct
+{
+    uint32_t mode, stage, revision, changed_ms, wait_ms, reason;
+    float approach_speed, cruise_speed;
+} ControlModeStatus;
+
 extern volatile ControlModeStatus control_mode;
+/* Compatibility telemetry word. Derived from stages; never used to control. */
+extern volatile uint32_t middle_watch_debug;
 void ControlMode_Init(void);
+void ControlMode_StartBootAuto(void);
 void ControlMode_Release(void);
 void ControlMode_Claim(uint32_t owner);
-int32_t ControlMode_Select(uint32_t mode,float speed,float cruise);
+int32_t ControlMode_Select(uint32_t mode, float speed, float cruise);
 void ControlMode_Update(void);
-extern volatile uint32_t middle_watch_debug;
 #endif

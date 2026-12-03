@@ -1,140 +1,371 @@
 #include "block_vision.h"
-#include "chassis.h"
-#include "robot_can.h"
-#include "zdt42_can.h"
+#include "vision_protocol.h"
+#include "robot_config.h"
 #include "robot_pose.h"
-#include <string.h>
+#include "chassis.h"
+#include "zdt42_can.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <math.h>
-#define FRAME_TIMEOUT_MS 500U
+#include <string.h>
+
+/* Exactly one state describes the alignment lifecycle. No combinations of
+ * middle_approach/middle_align/middle_done/ring_watch/enabled are possible. */
+typedef enum
+{
+    VISION_OFF,
+    WATCH_BLOCK,
+    WATCH_RING,
+    ALIGN_BLOCK,
+    ALIGN_RING,
+    HOLD_BLOCK,
+    HOLD_RING,
+    TASK_ALIGNMENT
+} AlignmentMode;
+typedef struct
+{
+    AlignmentMode mode;
+    uint32_t session, processed, last_axis_ms, last_command_ms, errors_seen;
+    uint8_t expected_phase, target, stable_frames, stable_color;
+    bool actuate, simulated, phase_seen, axis_stopped;
+} AlignmentContext;
+
 volatile BlockVisionStatus block_vision;
+static AlignmentContext alignment;
 static UART_HandleTypeDef *vision_uart;
 static uint8_t rx_byte;
-static volatile uint8_t ring[256],head,tail;
-static char line[96];static unsigned size;
-static uint32_t errors_seen,processed,last_gantry_ms,last_phase_tx;
-static uint32_t session_id;
-static uint8_t expected_phase,target,aligned_count,aligned_color;
-static bool enabled,actuate=true,simulated,grab_latched,axis_stopped,phase_seen,middle_approach,middle_align,middle_done;
-/* ring_watch: 圆环模式。需要主动发 $PHASE,<session>,4,<color> 让 K230 进入找环模式；
-   之后复用 middle_approach 的"进中心带停车 -> 切闭环对准"逻辑。 */
-static bool ring_watch;
-static void Arm(void){if(vision_uart&&vision_uart->RxState==HAL_UART_STATE_READY)(void)HAL_UART_Receive_IT(vision_uart,&rx_byte,1);}
-static bool Color(int c){return c=='R'||c=='G'||c=='B';}
-static bool Sample(unsigned phase,int color,int dx,int dy,int deg,int aligned,int state)
+static volatile uint8_t rx_ring[256], rx_head, rx_tail;
+static char text_line[96];
+static unsigned text_size;
+
+static bool Color(unsigned c)
 {
- if(phase>6U||(!Color(color)&&color!='?')||dx<-2000||dx>2000||dy<-2000||dy>2000||deg<-18000||deg>18000||aligned<0||aligned>1||!(state==0||state==1||state==2||state==8||state==9))return false;
- /* ring_watch: accept phase=1 red block as a red ring too (compat when K230
-    has not switched to ring mode yet, or reports pickup phase by habit). */
- if(expected_phase&&phase!=expected_phase){
-  if(!(ring_watch&&expected_phase==4U&&phase==1U&&Color(color)&&color=='R'))return false;
- }
- block_vision.vision_phase=(uint8_t)phase;block_vision.color=(uint8_t)color;block_vision.dx=(int16_t)dx;block_vision.dy=(int16_t)dy;block_vision.deg_x100=(int16_t)deg;
- block_vision.aligned=(uint8_t)aligned;block_vision.state=(uint8_t)state;block_vision.last_frame_ms=HAL_GetTick();++block_vision.frames;phase_seen=true;return true;
+    return c == 'R' || c == 'G' || c == 'B';
+}
+static bool RingPhase(void)
+{
+    return alignment.expected_phase >= 4U;
+}
+static bool Holding(void)
+{
+    return alignment.mode == HOLD_BLOCK || alignment.mode == HOLD_RING;
+}
+static bool WatchedAlignment(void)
+{
+    return alignment.mode == ALIGN_BLOCK || alignment.mode == ALIGN_RING;
+}
+static void ArmReceive(void)
+{
+    if (vision_uart && vision_uart->RxState == HAL_UART_STATE_READY)
+        (void)HAL_UART_Receive_IT(vision_uart, &rx_byte, 1U);
+}
+static void StopMotion(void)
+{
+    Chassis_Stop();
+    if (!alignment.axis_stopped)
+        alignment.axis_stopped = Zdt42_Request(ZDT42_STOP, 6U, 0, 0, 0U);
+}
+static bool Sample(const VisionFrame *f)
+{
+    /* A phase-1 red BLOCK is never a phase-4 red RING. Receiving stale block
+     * traffic must not acknowledge (and suppress retries of) a phase switch. */
+    if (alignment.expected_phase && f->phase != alignment.expected_phase)
+        return false;
+    if (alignment.expected_phase && (!f->has_session || f->session != alignment.session))
+        return false;
+    block_vision.vision_phase = f->phase;
+    block_vision.color = f->color;
+    block_vision.dx = f->dx;
+    block_vision.dy = f->dy;
+    block_vision.deg_x100 = f->deg_x100;
+    block_vision.aligned = f->aligned;
+    block_vision.state = f->state;
+    block_vision.last_frame_ms = HAL_GetTick();
+    ++block_vision.frames;
+    alignment.phase_seen = true;
+    if (f->order[0])
+        memcpy((void *)block_vision.order, f->order, 4);
+    return true;
 }
 static void ParseLine(void)
 {
- int phase,dx,dy,deg,aligned,state,used=0;unsigned session;char color,order[8];bool ok=false;
- if(simulated)return;
- if(strcmp(line,"$POSE?")==0){RobotPose_Send(vision_uart);return;}
- /* 上电第二块模式：K230 AUTO_RUN 会话号可能和 F407 默认不同，直接收，不校验 session。 */
- if((middle_approach||expected_phase)&&sscanf(line,"$P,%u,%d,%c,%d,%d,%d,%d,%d%n",&session,&phase,&color,&dx,&dy,&deg,&aligned,&state,&used)==8&&line[used]=='\0'&&(middle_approach||session==session_id))ok=Sample((unsigned)phase,color,dx,dy,deg,aligned,state);
- else if(!expected_phase&&sscanf(line,"$P,%d,%c,%d,%d,%d,%d,%d%n",&phase,&color,&dx,&dy,&deg,&aligned,&state,&used)==7&&line[used]=='\0')ok=Sample((unsigned)phase,color,dx,dy,deg,aligned,state);
- else if(!expected_phase&&sscanf(line,"$BLOCKS,%7[^,],%d,%d,%d,%d,%d%n",order,&dx,&dy,&deg,&aligned,&state,&used)==6&&line[used]=='\0'){
-  ok=Sample(0,order[0],dx,dy,deg,aligned,state);if(ok){strncpy((char*)block_vision.order,order,3);block_vision.order[3]=0;}
- }else if(strncmp(line,"$OK,",4)==0)return;
- if(!ok)++block_vision.bad_frames;
+    if (alignment.simulated)
+        return;
+    if (strcmp(text_line, "$POSE?") == 0)
+    {
+        RobotPose_Send(vision_uart);
+        return;
+    }
+    if (strncmp(text_line, "$OK,", 4) == 0)
+        return; /* standalone OK cannot move a motor */
+    VisionFrame frame;
+    if (!VisionProtocol_Parse(text_line, &frame) || !Sample(&frame))
+        ++block_vision.bad_frames;
 }
-void BlockVision_Init(UART_HandleTypeDef *uart){vision_uart=uart;enabled=false;head=tail=0;size=0;expected_phase=0;simulated=false;memset((void*)&block_vision,0,sizeof(block_vision));Arm();}
+static void Configure(AlignmentMode mode, uint8_t phase, uint8_t color, bool move, bool simulated)
+{
+    const bool was_moving = alignment.actuate && alignment.mode != VISION_OFF;
+    const uint32_t previous_session = alignment.session;
+    if (was_moving)
+        StopMotion();
+    memset(&alignment, 0, sizeof(alignment));
+    alignment.session = previous_session;
+    alignment.mode = mode;
+    alignment.expected_phase = phase;
+    alignment.target = color;
+    alignment.actuate = move;
+    alignment.simulated = simulated;
+    alignment.processed = block_vision.frames;
+    alignment.errors_seen = block_vision.rx_errors;
+    alignment.last_command_ms = HAL_GetTick() - ROBOT_VISION_RETRY_MS;
+    text_size = 0;
+    rx_tail = rx_head;
+    block_vision.aligned = 0U;
+    block_vision.phase = 1U;
+    block_vision.vision_phase = phase;
+    block_vision.color = '?';
+    /* Never transmit STOP to freeze a sensor. The caller owns chassis stopping. */
+}
+void BlockVision_Init(UART_HandleTypeDef *uart)
+{
+    vision_uart = uart;
+    rx_head = rx_tail = 0U;
+    text_size = 0;
+    memset(&alignment, 0, sizeof(alignment));
+    memset((void *)&block_vision, 0, sizeof(block_vision));
+    ArmReceive();
+}
 void BlockVision_RxCplt(UART_HandleTypeDef *uart)
 {
- if(uart!=vision_uart)return;
- if(HAL_UART_GetError(uart)!=HAL_UART_ERROR_NONE){++block_vision.rx_errors;return;}
- uint8_t next=(uint8_t)(head+1U);if(next==tail)++block_vision.rx_errors;else{ring[head]=rx_byte;head=next;}Arm();
+    if (uart != vision_uart)
+        return;
+    if (HAL_UART_GetError(uart) != HAL_UART_ERROR_NONE)
+    {
+        ++block_vision.rx_errors;
+        return;
+    }
+    uint8_t next = (uint8_t)(rx_head + 1U);
+    if (next == rx_tail)
+        ++block_vision.rx_errors;
+    else
+    {
+        rx_ring[rx_head] = rx_byte;
+        rx_head = next;
+    }
+    ArmReceive();
 }
-void BlockVision_UartError(UART_HandleTypeDef *uart){if(uart==vision_uart)++block_vision.rx_errors;}
-static void Configure(bool on,uint8_t phase,uint8_t color,bool move,bool injected)
+void BlockVision_UartError(UART_HandleTypeDef *uart)
 {
- enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;middle_align=false;middle_done=false;ring_watch=false;
- processed=block_vision.frames;size=0;tail=head;errors_seen=block_vision.rx_errors;block_vision.aligned=0;block_vision.phase=1;block_vision.vision_phase=phase;block_vision.color='?';last_phase_tx=HAL_GetTick()-500U;Chassis_Stop();
- if(!on&&vision_uart&&!injected)(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)"$STOP\n",6,5);
+    if (uart == vision_uart)
+        ++block_vision.rx_errors;
 }
-void BlockVision_SetEnabled(bool on){Configure(on,0,'?',true,false);}
-void BlockVision_BeginPhase(uint8_t phase,uint8_t color,bool move,bool injected){Configure(true,phase,color,move,injected);}
-void BlockVision_SetSession(uint32_t session){session_id=session;}
+void BlockVision_SetEnabled(bool enabled)
+{
+    Configure(enabled ? TASK_ALIGNMENT : VISION_OFF, 0U, '?', enabled, false);
+}
+void BlockVision_BeginPhase(uint8_t phase, uint8_t target, bool move, bool simulated)
+{
+    Configure(TASK_ALIGNMENT, phase, target, move, simulated);
+}
+void BlockVision_SetSession(uint32_t session)
+{
+    alignment.session = session;
+}
 void BlockVision_EnableMiddleWatch(uint32_t session)
 {
-    /* 上电第二块模式：只监听 K230 的第二块对准信号，不接管底盘速度。
-       巡线由 main.c 保持 120mm/s；对准后这里负责停车。 */
-    Configure(true, 1U, '?', false, false);
-    session_id = session;
-    middle_approach = true;
+    Configure(WATCH_BLOCK, 1U, '?', false, false);
+    alignment.session = session;
 }
-/* 圆环模式：抓完物块后切到这里(pahse=4,target=R)，K230 改用 find_rings 找红环。
-   进中心带(state=2)后复用 MiddleStage + 停车 + 闭环对准，逻辑与物块完全一致。 */
 void BlockVision_EnableRingWatch(uint32_t session, uint8_t color)
 {
-    Configure(true, 4U, color ? color : 'R', false, false);
-    session_id = session;
-    middle_approach = true;
-    ring_watch = true;
+    Configure(WATCH_RING, 4U, Color(color) ? color : 'R', false, false);
+    alignment.session = session;
 }
-bool BlockVision_IsEnabled(void){return enabled;}
-uint8_t BlockVision_MiddleStage(void){return middle_done?2U:(middle_align?1U:0U);}
-bool BlockVision_Inject(uint8_t phase,uint8_t color,int16_t dx,int16_t dy,int16_t deg,uint8_t aligned,uint8_t state){return enabled&&simulated&&Sample(phase,color,dx,dy,deg,aligned,state);}
+void BlockVision_StartAlignment(void)
+{
+    if (WatchedAlignment())
+        alignment.actuate = true;
+}
+bool BlockVision_IsEnabled(void)
+{
+    return alignment.mode != VISION_OFF;
+}
+uint8_t BlockVision_MiddleStage(void)
+{
+    return Holding() ? 2U : WatchedAlignment() ? 1U : 0U;
+}
+bool BlockVision_Inject(uint8_t phase, uint8_t color, int16_t dx, int16_t dy, int16_t deg,
+                        uint8_t aligned, uint8_t state)
+{
+    if (alignment.mode == VISION_OFF || !alignment.simulated || phase > 6U ||
+        (!Color(color) && color != '?') || dx < -2000 || dx > 2000 || dy < -2000 || dy > 2000 ||
+        deg < -18000 || deg > 18000 || aligned > 1U ||
+        !(state == 0U || state == 1U || state == 2U || state == 8U || state == 9U))
+        return false;
+    const VisionFrame f = {.session = alignment.session,
+                           .has_session = true,
+                           .phase = phase,
+                           .color = color,
+                           .dx = dx,
+                           .dy = dy,
+                           .deg_x100 = deg,
+                           .aligned = aligned,
+                           .state = state};
+    return Sample(&f);
+}
+static void ReceiveLines(void)
+{
+    ArmReceive();
+    if (alignment.errors_seen != block_vision.rx_errors)
+    {
+        alignment.errors_seen = block_vision.rx_errors;
+        rx_tail = rx_head;
+        text_size = 0;
+        alignment.stable_frames = 0U;
+    }
+    const uint8_t end = rx_head;
+    while (rx_tail != end)
+    {
+        uint8_t b = rx_ring[rx_tail];
+        rx_tail = (uint8_t)(rx_tail + 1U);
+        if (b == '\r' || b == '\n')
+        {
+            if (text_size)
+            {
+                text_line[text_size] = 0;
+                ParseLine();
+                text_size = 0;
+            }
+        }
+        else if (text_size + 1U < sizeof(text_line))
+            text_line[text_size++] = (char)b;
+        else
+        {
+            text_size = 0;
+            ++block_vision.bad_frames;
+        }
+    }
+}
+static void RequestPhase(uint32_t now)
+{
+    if (!alignment.expected_phase || alignment.simulated || alignment.phase_seen ||
+        now - alignment.last_command_ms < ROBOT_VISION_RETRY_MS)
+        return;
+    char command[40];
+    int count;
+    if (alignment.mode == WATCH_BLOCK)
+        count =
+            snprintf(command, sizeof(command), "$MIDDLE,%lu\n", (unsigned long)alignment.session);
+    else
+        count =
+            snprintf(command, sizeof(command), "$PHASE,%lu,%u,%c\n",
+                     (unsigned long)alignment.session, alignment.expected_phase, alignment.target);
+    if (vision_uart && count > 0 && (unsigned)count < sizeof(command))
+        (void)HAL_UART_Transmit(vision_uart, (uint8_t *)command, (uint16_t)count, 5U);
+    alignment.last_command_ms = now;
+}
 void BlockVision_Update(void)
 {
- Arm();if(errors_seen!=block_vision.rx_errors){errors_seen=block_vision.rx_errors;tail=head;size=0;aligned_count=0;grab_latched=false;}
- uint8_t end=head;while(tail!=end){uint8_t b=ring[tail];tail=(uint8_t)(tail+1U);if(b=='\n'||b=='\r'){if(size){line[size]=0;ParseLine();size=0;}}else if(size+1U<sizeof(line))line[size++]=(char)b;else{size=0;++block_vision.bad_frames;}}
- /* 中间块模式和巡线并行：vision_enabled 为 1 时也要继续解析物块串口。 */
- if(!enabled||(robot_can.vision_enabled&&!middle_approach))return;
- /* 中间块已对准停稳：冻结底盘与龙门架，等 main.c 停满 5 秒后恢复巡线。
-    不冻结的话，物块漂移会把 centered/grab_latched 清零、闭环又把车带动。 */
- if(middle_done){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);return;}
- uint32_t now=HAL_GetTick();
- /* 第二块模式绝不能发 $PHASE，否则 K230 会退出 AUTO_RUN 轨迹跟踪。
-    但圆环模式(ring_watch)必须发 $PHASE,4,<色> 才能切到 find_rings。 */
- if((!middle_approach||ring_watch)&&expected_phase&&!simulated&&!phase_seen&&now-last_phase_tx>=500U){char command[40];int n=snprintf(command,sizeof(command),"$PHASE,%lu,%u,%c\n",(unsigned long)session_id,expected_phase,target);(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)command,(uint16_t)n,5);last_phase_tx=now;}
- if(!phase_seen||now-block_vision.last_frame_ms>=FRAME_TIMEOUT_MS){if(actuate)Chassis_Stop();aligned_count=0;grab_latched=false;block_vision.phase=1;return;}
- bool valid=(expected_phase?block_vision.state==1||block_vision.state==2:block_vision.state==0)&&Color(block_vision.color)&&(target=='?'||block_vision.color==target);
- /* Two distinct gates:
-    - K230 state=2 = block entered the center band -> triggers STOP + enters
-      the align closed loop (see middle_approach block below).
-    - centered = the closed loop has actually driven the block to the grab
-      center (|dx|<=6,|dy|<=8). Only THIS sets middle_done.
-    Using state=2 for centered made middle_done latch on the very first frame
-    after entering the loop, skipping the align loop entirely (car just sat
-    for 5s and left without aligning). */
- bool centered=valid&&block_vision.aligned&&abs(block_vision.dx)<=6&&abs(block_vision.dy)<=8&&abs(block_vision.deg_x100)<=(expected_phase>=4?200:300);
- if(processed!=block_vision.frames){
-  processed=block_vision.frames;
-  if(aligned_color!=block_vision.color){aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;aligned_color=block_vision.color;}
-  if(centered){if(aligned_count<255)++aligned_count;}
-  else{aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;}
-  if(aligned_count>=(expected_phase>=4?4U:3U)&&!grab_latched){grab_latched=true;++block_vision.grab_events;block_vision.phase=2;if(middle_align)middle_done=true;}
- }
- /* 第二块进入中心带(state=2)：先停车，然后切到“自动对准”阶段，
-    复用任务系统原有的 dx->底盘前后、dy->6号龙门架闭环把物块精确到抓取位。
-    K230 已做中心带确认，这里停车不等 F407 计数，避免走过头。 */
- /* ring_watch: stop as soon as K230 reports the red ring (state=2). K230
-    already applies the 2s grace period so the pickup block is not mistaken
-    for the ring; do not gate on dx/dy here, the ring flashes by at 360mm/s. */
- if(middle_approach&&(phase_seen&&block_vision.state==2U&&Color(block_vision.color))){
-  robot_can.vision_enabled=0U;
-  Chassis_Stop();
-  block_vision.phase=1U;        /* 1=对位中：停车后开始自动对准 */
-  middle_approach=false;
-  middle_align=true;
-  actuate=true;                 /* 打开底部的横向/龙门架对准闭环 */
-  /* 对准相关状态归零，从当前帧重新开始计数 */
-  aligned_count=0;aligned_color=0;grab_latched=false;axis_stopped=false;
-  processed=block_vision.frames;   /* 本帧只用于停车，下一帧起进入闭环 */
-  return;
- }
- if(!valid||grab_latched){if(actuate){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);}return;}
- if(!actuate)return;
- float vx=abs(block_vision.dx)>6?-(float)block_vision.dx*0.8f:0;if(vx>80)vx=80;if(vx< -80)vx= -80;
- const ChassisVelocity velocity={vx,0,0};(void)Chassis_SetVelocity(&velocity);
- if(abs(block_vision.dy)>8&&now-last_gantry_ms>=200U){int32_t pulses=(int32_t)block_vision.dy*2;if(pulses>400)pulses=400;if(pulses< -400)pulses= -400;if(Zdt42_Request(ZDT42_MOVE_INCREMENT,6,60,pulses,100))last_gantry_ms=now;}
+    ReceiveLines();
+    if (alignment.mode == VISION_OFF)
+        return;
+    const uint32_t now = HAL_GetTick();
+    RequestPhase(now);
+    if (Holding())
+    {
+        if (alignment.actuate)
+            StopMotion();
+        return;
+    }
+    if (!alignment.phase_seen || now - block_vision.last_frame_ms >= ROBOT_VISION_TIMEOUT_MS)
+    {
+        if (alignment.actuate)
+            StopMotion();
+        alignment.stable_frames = 0U;
+        block_vision.phase = 1U;
+        return;
+    }
+    bool valid =
+        Color(block_vision.color) &&
+        (alignment.target == '?' || block_vision.color == alignment.target) &&
+        (block_vision.state == VISION_TRACKING || block_vision.state == VISION_TARGET_REACHED ||
+         (!alignment.expected_phase && block_vision.state == 0U));
+    if (alignment.mode == WATCH_BLOCK || alignment.mode == WATCH_RING)
+    {
+        bool detected =
+            valid && (alignment.mode == WATCH_RING || block_vision.state == VISION_TARGET_REACHED);
+        if (detected)
+        {
+            alignment.mode = alignment.mode == WATCH_RING ? ALIGN_RING : ALIGN_BLOCK;
+            block_vision.phase = 1U;
+            alignment.stable_frames = 0U;
+            alignment.processed = block_vision.frames;
+        }
+        return; /* report readiness; the flow owner explicitly grants actuation */
+    }
+    if (WatchedAlignment() && !alignment.actuate)
+        return;
+    bool new_frame = alignment.processed != block_vision.frames;
+    if (new_frame)
+    {
+        alignment.processed = block_vision.frames;
+        if (alignment.stable_color != block_vision.color)
+        {
+            alignment.stable_color = block_vision.color;
+            alignment.stable_frames = 0U;
+            block_vision.phase = 1U;
+        }
+        bool centered = valid && block_vision.aligned && abs(block_vision.dx) <= ALIGN_DX_PX &&
+                        abs(block_vision.dy) <= ALIGN_DY_PX &&
+                        abs(block_vision.deg_x100) <=
+                            (RingPhase() ? ALIGN_RING_DEG_X100 : ALIGN_BLOCK_DEG_X100);
+        if (centered)
+        {
+            if (alignment.stable_frames < 255U)
+                ++alignment.stable_frames;
+        }
+        else
+        {
+            alignment.stable_frames = 0U;
+            block_vision.phase = 1U;
+        }
+        if (alignment.stable_frames >= (RingPhase() ? ALIGN_RING_FRAMES : ALIGN_BLOCK_FRAMES) &&
+            block_vision.phase != 2U)
+        {
+            ++block_vision.grab_events;
+            block_vision.phase = 2U;
+            if (WatchedAlignment())
+                alignment.mode = RingPhase() ? HOLD_RING : HOLD_BLOCK;
+        }
+    }
+    if (!valid || block_vision.phase == 2U)
+    {
+        if (alignment.actuate)
+            StopMotion();
+        return;
+    }
+    if (!alignment.actuate || !new_frame)
+        return;
+    float vx =
+        abs(block_vision.dx) > ALIGN_DX_PX ? -(float)block_vision.dx * ALIGN_FORWARD_GAIN : 0.0f;
+    vx = fminf(ALIGN_FORWARD_MAX_MM_S, fmaxf(-ALIGN_FORWARD_MAX_MM_S, vx));
+    const ChassisVelocity velocity = {vx, 0.0f, 0.0f};
+    (void)Chassis_SetVelocity(&velocity);
+    if (abs(block_vision.dy) > ALIGN_DY_PX && now - alignment.last_axis_ms >= ALIGN_GANTRY_GAP_MS)
+    {
+        int32_t pulses = (int32_t)block_vision.dy * ALIGN_GANTRY_GAIN;
+        if (pulses > ALIGN_GANTRY_MAX_PULSES)
+            pulses = ALIGN_GANTRY_MAX_PULSES;
+        if (pulses < -ALIGN_GANTRY_MAX_PULSES)
+            pulses = -ALIGN_GANTRY_MAX_PULSES;
+        if (Zdt42_Request(ZDT42_MOVE_INCREMENT, 6U, ALIGN_GANTRY_RPM, pulses, 100U))
+        {
+            alignment.last_axis_ms = now;
+            alignment.axis_stopped = false;
+        }
+    }
+    else if (abs(block_vision.dy) <= ALIGN_DY_PX && !alignment.axis_stopped)
+    {
+        alignment.axis_stopped = Zdt42_Request(ZDT42_STOP, 6U, 0, 0, 0U);
+    }
 }

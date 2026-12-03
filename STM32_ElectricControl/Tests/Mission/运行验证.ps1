@@ -9,7 +9,7 @@ $outputs=@()
 try{
  foreach($name in @('mission-test','vision-test','line-test')){
   $output=Join-Path $nativeTemp ($name+'.exe');$outputs+=$output
-  $extra=@();if($name -eq 'mission-test'){$extra=@('-DGRIPPER_NATIVE_TEST',(Join-Path $project 'Core/Src/sg90_gripper.c'))}
+  $extra=@();if($name -eq 'vision-test'){$extra=@((Join-Path $project 'Core/Src/vision_protocol.c'))};if($name -eq 'mission-test'){$extra=@('-DGRIPPER_NATIVE_TEST',(Join-Path $project 'Core/Src/sg90_gripper.c'))}
   & $GccPath @extra -std=c11 -Wall -Wextra -Werror -I (Join-Path $project 'Tests/Hiwonder') -I (Join-Path $project 'Core/Inc') -I (Join-Path $project 'Core/Src') (Join-Path $PSScriptRoot ($name+'.c')) -lm -o $output
   if($LASTEXITCODE -ne 0){throw "Compile failed: $name"}
   if($name -eq 'mission-test'){& $output (Join-Path $PSScriptRoot 'profile-commands.bin') (Join-Path $PSScriptRoot 'profile-hash.txt')}else{& $output}

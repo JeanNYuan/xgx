@@ -3,7 +3,8 @@
 #include "stm32f4xx_hal.h"
 
 /* Write arguments first, request last. Requests are consumed exactly once. */
-typedef enum {
+typedef enum
+{
     ROBOT_IDLE = 0,
     ROBOT_ZDT_ENABLE = 1,
     ROBOT_ZDT_DISABLE = 2,
@@ -18,8 +19,8 @@ typedef enum {
     ROBOT_MANUAL_MODE = 11,
     ROBOT_VISION_MODE = 12,
     ROBOT_PID_GAINS = 13,
-    ROBOT_BLOCK_MODE = 14,   /* 启用物块对位：停巡线，USART2 接管 */
-    ROBOT_BLOCK_EXIT = 15,   /* 退出物块对位：回巡线模式 */
+    ROBOT_BLOCK_MODE = 14, /* 启用物块对位：停巡线，USART2 接管 */
+    ROBOT_BLOCK_EXIT = 15, /* 退出物块对位：回巡线模式 */
     ROBOT_STRAFE_TRIM = 16,
     ROBOT_DM_ROUTE = 17,
     ROBOT_GANTRY_INCREMENT = 18,
@@ -37,7 +38,8 @@ typedef enum {
     ROBOT_DM_WORLD_CONFIG = 34,
     ROBOT_LINEAR_CONFIG = 35
 } RobotRequest;
-typedef struct {
+typedef struct
+{
     uint32_t address, speed_rpm, acceleration;
     int32_t position_pulses;
     float gimbal_rad, gimbal_speed_rad_s;

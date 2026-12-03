@@ -5,28 +5,25 @@
    on VCC, so pressing it drives the pin HIGH: input + pull-down, active high.
    (Reference: M144Z-M4 user guide ch.11 and the board schematic net "KEY0".) */
 
-#define KEY0_PORT  GPIOE
-#define KEY0_PIN   GPIO_PIN_4
+#define KEY0_PORT GPIOE
+#define KEY0_PIN GPIO_PIN_4
 
 typedef struct
 {
     GPIO_TypeDef *port;
-    uint16_t      pin;
-    uint8_t       debounce;      /* consecutive samples disagreeing with stable */
-    bool          stable_down;   /* debounced level */
-    bool          long_fired;    /* long-press already reported for this hold */
-    uint32_t      hold_start_ms;
+    uint16_t pin;
+    uint8_t debounce; /* consecutive samples disagreeing with stable */
+    bool stable_down; /* debounced level */
+    bool long_fired;  /* long-press already reported for this hold */
+    uint32_t hold_start_ms;
     /* events, live for one Key_Update() cycle */
-    bool          pressed;
-    bool          released;
-    bool          clicked;
-    bool          long_pressed;
+    bool pressed;
+    bool released;
+    bool clicked;
+    bool long_pressed;
 } KeyState;
 
-static KeyState keys[KEY_ID_COUNT] =
-{
-    [KEY_ID_KEY0] = { .port = KEY0_PORT, .pin = KEY0_PIN }
-};
+static KeyState keys[KEY_ID_COUNT] = {[KEY_ID_KEY0] = {.port = KEY0_PORT, .pin = KEY0_PIN}};
 
 static uint32_t last_scan_ms;
 
@@ -50,22 +47,22 @@ void Key_Init(void)
        debounced in software, which is what a mode switch needs. (An interrupt
        on the raw edge would fire on each bounce and toggle two or three times
        per press.) */
-    init.Pin   = KEY0_PIN;
-    init.Mode  = GPIO_MODE_INPUT;
-    init.Pull  = GPIO_PULLDOWN;
+    init.Pin = KEY0_PIN;
+    init.Mode = GPIO_MODE_INPUT;
+    init.Pull = GPIO_PULLDOWN;
     init.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(KEY0_PORT, &init);
 
     for (uint8_t i = KEY_ID_KEY0; i < KEY_ID_COUNT; ++i)
     {
-        keys[i].debounce      = 0U;
-        keys[i].stable_down   = false;
-        keys[i].long_fired    = false;
+        keys[i].debounce = 0U;
+        keys[i].stable_down = false;
+        keys[i].long_fired = false;
         keys[i].hold_start_ms = 0U;
-        keys[i].pressed       = false;
-        keys[i].released      = false;
-        keys[i].clicked       = false;
-        keys[i].long_pressed  = false;
+        keys[i].pressed = false;
+        keys[i].released = false;
+        keys[i].clicked = false;
+        keys[i].long_pressed = false;
     }
     last_scan_ms = HAL_GetTick();
 }
@@ -81,14 +78,14 @@ static void ScanKey(KeyState *k, uint32_t now)
     }
     else if (++k->debounce >= KEY_DEBOUNCE_COUNT)
     {
-        k->debounce    = 0U;
+        k->debounce = 0U;
         k->stable_down = raw_down;
 
         if (raw_down)
         {
-            k->pressed       = true;
+            k->pressed = true;
             k->hold_start_ms = now;
-            k->long_fired    = false;
+            k->long_fired = false;
         }
         else
         {
@@ -101,11 +98,10 @@ static void ScanKey(KeyState *k, uint32_t now)
         }
     }
 
-    if (k->stable_down && !k->long_fired &&
-        (uint32_t)(now - k->hold_start_ms) >= KEY_LONG_PRESS_MS)
+    if (k->stable_down && !k->long_fired && (uint32_t)(now - k->hold_start_ms) >= KEY_LONG_PRESS_MS)
     {
         k->long_pressed = true;
-        k->long_fired   = true;
+        k->long_fired = true;
     }
 }
 
@@ -116,9 +112,9 @@ void Key_Update(void)
     /* Events are one-shot: drop last cycle's before doing anything else. */
     for (uint8_t i = KEY_ID_KEY0; i < KEY_ID_COUNT; ++i)
     {
-        keys[i].pressed      = false;
-        keys[i].released     = false;
-        keys[i].clicked      = false;
+        keys[i].pressed = false;
+        keys[i].released = false;
+        keys[i].clicked = false;
         keys[i].long_pressed = false;
     }
 

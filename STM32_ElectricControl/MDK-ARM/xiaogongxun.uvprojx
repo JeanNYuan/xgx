@@ -747,6 +747,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
+            </File>
             <File>
               <FileName>mission.c</FileName>
               <FileType>1</FileType>
@@ -1761,6 +1766,11 @@
               <FileName>block_vision.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
+            </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
             </File>
             <File>
               <FileName>mission.c</FileName>
@@ -2777,6 +2787,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
+            </File>
             <File>
               <FileName>mission.c</FileName>
               <FileType>1</FileType>
@@ -3654,6 +3669,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
+            </File>
             <File>
               <FileName>mission.c</FileName>
               <FileType>1</FileType>
@@ -4530,6 +4550,11 @@
               <FileName>block_vision.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
+            </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
             </File>
             <File>
               <FileName>mission.c</FileName>
@@ -5545,6 +5570,11 @@
               <FileName>block_vision.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
+            </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
             </File>
             <File>
               <FileName>mission.c</FileName>
@@ -7590,6 +7620,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
+            </File>
             <File>
               <FileName>mission.c</FileName>
               <FileType>1</FileType>
@@ -9633,6 +9668,11 @@
               <FileName>block_vision.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
+            </File>
+<File>
+              <FileName>vision_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/vision_protocol.c</FilePath>
             </File>
             <File>
               <FileName>mission.c</FileName>

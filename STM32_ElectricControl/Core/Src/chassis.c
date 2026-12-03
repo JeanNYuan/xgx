@@ -3,25 +3,33 @@
 #include <math.h>
 #include <string.h>
 
-ChassisStrafeTrim chassis_strafe_trim[2] = {{{1,1,1,1,0,0}},{{1,1,1,1,0,0}}};
+ChassisStrafeTrim chassis_strafe_trim[2] = {{{1, 1, 1, 1, 0, 0}}, {{1, 1, 1, 1, 0, 0}}};
 uint32_t chassis_trim_revision;
-float chassis_motion_config[6] = {0,0,0,0,600.0f,0};
+float chassis_motion_config[6] = {0, 0, 0, 0, 600.0f, 0};
 bool Chassis_SetMotionConfig(const float value[6])
 {
-    for (unsigned i=0; i<6; ++i) if (!isfinite(value[i])) return false;
-    for (unsigned i=0; i<4; ++i) if (fabsf(value[i]) > 0.5f) return false;
-    if (value[4] < 20.0f || value[4] > 1000.0f || value[5] != 0.0f) return false;
+    for (unsigned i = 0; i < 6; ++i)
+        if (!isfinite(value[i]))
+            return false;
+    for (unsigned i = 0; i < 4; ++i)
+        if (fabsf(value[i]) > 0.5f)
+            return false;
+    if (value[4] < 20.0f || value[4] > 1000.0f || value[5] != 0.0f)
+        return false;
     memcpy(chassis_motion_config, value, sizeof(chassis_motion_config));
     ++chassis_trim_revision;
     return true;
 }
 bool Chassis_SetStrafeTrim(uint8_t direction, const float value[6])
 {
-    if (direction > 1U) return false;
+    if (direction > 1U)
+        return false;
     for (unsigned i = 0; i < 6; ++i)
-        if (!isfinite(value[i]) || (i < 4 ? (value[i] < 0.5f || value[i] > 1.5f) :
-                                          (value[i] < -0.5f || value[i] > 0.5f))) return false;
-    memcpy(chassis_strafe_trim[direction].value, value, sizeof(chassis_strafe_trim[direction].value));
+        if (!isfinite(value[i]) ||
+            (i < 4 ? (value[i] < 0.5f || value[i] > 1.5f) : (value[i] < -0.5f || value[i] > 0.5f)))
+            return false;
+    memcpy(chassis_strafe_trim[direction].value, value,
+           sizeof(chassis_strafe_trim[direction].value));
     ++chassis_trim_revision;
     return true;
 }
@@ -41,13 +49,13 @@ static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
 
 /* Send one motor command per slot. Four slots per wheel cycle => every wheel
    is refreshed every 4 x 20 = 80 ms. */
-#define CHASSIS_DISPATCH_MS   20U
+#define CHASSIS_DISPATCH_MS 20U
 
 /* Acceleration step, 0-255. 200 => 2.8 ms per RPM, i.e. 0 to 60 RPM in 168 ms. */
-#define CHASSIS_ACC           200U
+#define CHASSIS_ACC 200U
 
 /* Below this the wheel is commanded to a hard stop instead of a crawl. */
-#define CHASSIS_RPM_DEADBAND  1.0f
+#define CHASSIS_RPM_DEADBAND 1.0f
 
 /* Emm F6/FD command range, not a chassis speed tuning limit.
    Reject an unrepresentable wheel mix instead of silently scaling it down. */
@@ -57,21 +65,21 @@ static const int8_t motor_sign[ZDT42_CHASSIS_COUNT] = {-1, -1, +1, +1};
    refreshes each motor every ~300 ms, so 1200 ms is four missed rounds -- loose
    on purpose: a lost reply must pause the wheels for a moment, never abort a
    manoeuvre. */
-#define CHASSIS_STATUS_STALE_MS  1200U
+#define CHASSIS_STATUS_STALE_MS 1200U
 
 /* Optional axis direction trims applied to the calibrated wheel mixer below.
    Physical wheel addresses and per-address motor polarity are independent. */
 
 /* CHASSIS_LATERAL_SIGN : -1.0f mirrors left/right strafe. Forward/back and
                           spin are unaffected by it. */
-#define CHASSIS_LATERAL_SIGN  (+1.0f)
+#define CHASSIS_LATERAL_SIGN (+1.0f)
 
 /* CHASSIS_SPIN_SIGN    : -1.0f mirrors the spin direction. */
-#define CHASSIS_SPIN_SIGN     (+1.0f)
+#define CHASSIS_SPIN_SIGN (+1.0f)
 
 /* ---- Derived geometry --------------------------------------------------- */
 
-#define RPM_PER_MM_S  (60.0f / (3.14159265f * CHASSIS_WHEEL_DIAMETER_MM))
+#define RPM_PER_MM_S (60.0f / (3.14159265f * CHASSIS_WHEEL_DIAMETER_MM))
 
 /* ---- State -------------------------------------------------------------- */
 
@@ -107,10 +115,10 @@ static bool disable_latched;
    WHEEL_* order is FL, RL, FR, RR -- so the expected order is
        wheel 1 = front left, 2 = rear left, 3 = front right, 4 = rear right.
    If the left front turns second instead of first, WHEEL_ADDRESS[] is wrong. */
-#define CHASSIS_WHEEL_TEST_DRIVE_MS  2000U
-#define CHASSIS_WHEEL_TEST_PAUSE_MS   700U
-#define CHASSIS_WHEEL_TEST_PERIOD_MS  (CHASSIS_WHEEL_TEST_DRIVE_MS + CHASSIS_WHEEL_TEST_PAUSE_MS)
-#define CHASSIS_WHEEL_TEST_RPM        40.0f
+#define CHASSIS_WHEEL_TEST_DRIVE_MS 2000U
+#define CHASSIS_WHEEL_TEST_PAUSE_MS 700U
+#define CHASSIS_WHEEL_TEST_PERIOD_MS (CHASSIS_WHEEL_TEST_DRIVE_MS + CHASSIS_WHEEL_TEST_PAUSE_MS)
+#define CHASSIS_WHEEL_TEST_RPM 40.0f
 
 static bool wheel_test_active;
 static uint32_t wheel_test_started_ms;
@@ -125,17 +133,13 @@ typedef struct
     uint32_t duration_ms;
 } ChassisPhase;
 
-static const ChassisPhase SELFTEST[] =
-{
-    {  200.0f,    0.0f,  0.0f, 1500U },   /* forward           */
-    {    0.0f,    0.0f,  0.0f,  500U },   /* pause             */
-    { -200.0f,    0.0f,  0.0f, 1500U },   /* backward          */
-    {    0.0f,    0.0f,  0.0f,  500U },
-    {    0.0f,  200.0f,  0.0f, 1500U },   /* strafe left       */
-    {    0.0f,    0.0f,  0.0f,  500U },
-    {    0.0f, -200.0f,  0.0f, 1500U },   /* strafe right      */
-    {    0.0f,    0.0f,  0.0f,  500U }
-};
+static const ChassisPhase SELFTEST[] = {
+    {200.0f, 0.0f, 0.0f, 1500U},                                /* forward           */
+    {0.0f, 0.0f, 0.0f, 500U},                                   /* pause             */
+    {-200.0f, 0.0f, 0.0f, 1500U},                               /* backward          */
+    {0.0f, 0.0f, 0.0f, 500U},     {0.0f, 200.0f, 0.0f, 1500U},  /* strafe left       */
+    {0.0f, 0.0f, 0.0f, 500U},     {0.0f, -200.0f, 0.0f, 1500U}, /* strafe right      */
+    {0.0f, 0.0f, 0.0f, 500U}};
 
 #define SELFTEST_COUNT (sizeof(SELFTEST) / sizeof(SELFTEST[0]))
 
@@ -161,8 +165,9 @@ static int32_t RpmToCommand(float rpm)
    All API callers (host, vision, self-test) share this mapping. */
 static bool MixWheelLinear(const ChassisVelocity *v, float linear[WHEEL_COUNT])
 {
-    if (!v || !isfinite(v->vx) || !isfinite(v->vy) || !isfinite(v->omega)) return false;
-    const float half_base  = CHASSIS_WHEEL_BASE_MM * 0.5f;
+    if (!v || !isfinite(v->vx) || !isfinite(v->vy) || !isfinite(v->omega))
+        return false;
+    const float half_base = CHASSIS_WHEEL_BASE_MM * 0.5f;
     const float half_track = CHASSIS_TRACK_WIDTH_MM * 0.5f;
     const float k = (half_base + half_track) * CHASSIS_SPIN_SIGN;
 
@@ -180,7 +185,7 @@ static bool MixWheelLinear(const ChassisVelocity *v, float linear[WHEEL_COUNT])
     linear[WHEEL_RL] = vx + vy - yaw;
     linear[WHEEL_FR] = vx + vy + yaw;
     linear[WHEEL_RR] = vx - vy + yaw;
-    for (uint8_t i=0U; i<WHEEL_COUNT; ++i)
+    for (uint8_t i = 0U; i < WHEEL_COUNT; ++i)
     {
         if (!isfinite(linear[i]) || fabsf(linear[i] * RPM_PER_MM_S) > CHASSIS_PROTOCOL_MAX_RPM)
             return false;
@@ -197,7 +202,8 @@ static void SolveWheelRpm(const ChassisVelocity *v)
     const uint32_t now = HAL_GetTick();
     uint32_t elapsed = now - last_ramp_ms;
     last_ramp_ms = now;
-    if (elapsed > 20U) elapsed = 20U;
+    if (elapsed > 20U)
+        elapsed = 20U;
     const float step = chassis_motion_config[4] * (float)elapsed * 0.001f;
 
     const float dvx = v->vx - ramped_vx;
@@ -225,8 +231,7 @@ static void SolveWheelRpm(const ChassisVelocity *v)
 static bool MotorReady(uint8_t address)
 {
     const volatile Zdt42Status *status = &zdt42_status[address - 1U];
-    return status->online != 0U &&
-           (HAL_GetTick() - status->updated_ms) < CHASSIS_STATUS_STALE_MS &&
+    return status->online != 0U && (HAL_GetTick() - status->updated_ms) < CHASSIS_STATUS_STALE_MS &&
            (status->motor_flags & ZDT42_MOTOR_ENABLED) != 0U &&
            (status->motor_flags & ZDT42_MOTOR_STALL_FLAGS) == 0U;
 }
@@ -432,8 +437,7 @@ void Chassis_Update(void)
                 {
                     const uint8_t addr = WHEEL_ADDRESS[i];
                     const volatile Zdt42Status *st = &zdt42_status[addr - 1U];
-                    if (st->online != 0U &&
-                        (now - st->updated_ms) < CHASSIS_STATUS_STALE_MS)
+                    if (st->online != 0U && (now - st->updated_ms) < CHASSIS_STATUS_STALE_MS)
                     {
                         /* motor_sign already folds the mounting direction; undo it
                            so all four contribute with the same body-forward sign. */
@@ -443,8 +447,7 @@ void Chassis_Update(void)
                 }
                 if (valid > 0U)
                 {
-                    const float mm_per_rpm_s =
-                        3.14159265f * CHASSIS_WHEEL_DIAMETER_MM / 60.0f;
+                    const float mm_per_rpm_s = 3.14159265f * CHASSIS_WHEEL_DIAMETER_MM / 60.0f;
                     odo_mm += (rpm_sum / valid) * mm_per_rpm_s * dt;
                 }
             }

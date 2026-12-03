@@ -9,12 +9,27 @@
    Neither link enables torque or commands motion at boot. */
 #define HIWONDER_SERVO_COUNT 2U
 #define HIWONDER_SERVO_STALE_MS 1500U
-enum { HIWONDER_POS=0, HIWONDER_VOLTAGE, HIWONDER_TEMP, HIWONDER_LOAD, HIWONDER_MODE, HIWONDER_FIELD_COUNT };
-typedef enum {
-    HIWONDER_IDLE=0, HIWONDER_MOVE, HIWONDER_ENABLE, HIWONDER_UNLOAD,
-    HIWONDER_STOP, HIWONDER_REFRESH, HIWONDER_POSITION_MODE
+enum
+{
+    HIWONDER_POS = 0,
+    HIWONDER_VOLTAGE,
+    HIWONDER_TEMP,
+    HIWONDER_LOAD,
+    HIWONDER_MODE,
+    HIWONDER_FIELD_COUNT
+};
+typedef enum
+{
+    HIWONDER_IDLE = 0,
+    HIWONDER_MOVE,
+    HIWONDER_ENABLE,
+    HIWONDER_UNLOAD,
+    HIWONDER_STOP,
+    HIWONDER_REFRESH,
+    HIWONDER_POSITION_MODE
 } HiwonderAction;
-typedef struct {
+typedef struct
+{
     uint32_t id, online, received, tx_frames, rx_bytes;
     int32_t position;
     uint32_t voltage_mv, temperature_c, loaded, mode, valid;
@@ -31,6 +46,7 @@ void HiwonderServo_UartError(UART_HandleTypeDef *uart);
 bool HiwonderServo_OwnsUart(const UART_HandleTypeDef *uart);
 /* Result: 1 queued, -1 argument, -2 busy, -3 latched, -7 stale,
    -8 reserved for older voltage-gated firmware, -9 unloaded/wrong mode. */
-int32_t HiwonderServo_Request(HiwonderAction action, uint32_t id, uint32_t position, uint32_t duration_ms);
+int32_t HiwonderServo_Request(HiwonderAction action, uint32_t id, uint32_t position,
+                              uint32_t duration_ms);
 void HiwonderServo_LatchDisable(void);
 #endif

@@ -2,7 +2,8 @@
 #define DEBUG_UART_H
 #include "stm32f4xx_hal.h"
 
-typedef struct {
+typedef struct
+{
     uint32_t rx_bytes, rx_errors, valid_commands, crc_errors, tx_dropped;
     uint32_t tx_errors, ack_replays, telemetry_skipped;
 } DebugUartStatus;

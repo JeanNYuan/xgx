@@ -10,7 +10,7 @@ typedef struct
     float kd;
     float output_min;
     float output_max;
-    float integral;         /* I contribution in output units. */
+    float integral; /* I contribution in output units. */
     float previous_error;
     bool has_previous;
 } PIDController;

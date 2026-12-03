@@ -38,23 +38,23 @@ bool Key_IsDown(KeyId id);
 
 /* Events, valid until the next Key_Update().
    Reminder: this switch reads HIGH when pressed, so "down" is the HIGH level. */
-bool Key_WasPressed(KeyId id);      /* debounced level went UP   (button just went down) */
-bool Key_WasReleased(KeyId id);     /* debounced level went DOWN (button just came up)   */
-bool Key_WasClicked(KeyId id);      /* pressed and released before the long-press time */
-bool Key_WasLongPressed(KeyId id);  /* fired once, when the hold passes the threshold */
+bool Key_WasPressed(KeyId id);     /* debounced level went UP   (button just went down) */
+bool Key_WasReleased(KeyId id);    /* debounced level went DOWN (button just came up)   */
+bool Key_WasClicked(KeyId id);     /* pressed and released before the long-press time */
+bool Key_WasLongPressed(KeyId id); /* fired once, when the hold passes the threshold */
 
 /* How long the key has been held, 0 when it is up. */
 uint32_t Key_HoldMs(KeyId id);
 
 /* Tunables, overridable from the build. */
 #ifndef KEY_LONG_PRESS_MS
-#define KEY_LONG_PRESS_MS     1000U
+#define KEY_LONG_PRESS_MS 1000U
 #endif
 #ifndef KEY_SCAN_MS
-#define KEY_SCAN_MS             10U
+#define KEY_SCAN_MS 10U
 #endif
 #ifndef KEY_DEBOUNCE_COUNT
-#define KEY_DEBOUNCE_COUNT       3U
+#define KEY_DEBOUNCE_COUNT 3U
 #endif
 
 #endif

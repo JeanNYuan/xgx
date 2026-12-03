@@ -3,7 +3,7 @@
 #include "block_vision.c"
 void RobotPose_Send(UART_HandleTypeDef*u){(void)u;}
 static uint32_t tick,moves;static uint8_t*rx;
-volatile RobotCanCommand robot_can;
+
 uint32_t HAL_GetTick(void){return tick;}
 uint32_t HAL_UART_GetError(const UART_HandleTypeDef*u){return u->ErrorCode;}
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef*u,uint8_t*p,uint16_t n){assert(n==1);rx=p;u->RxState=HAL_UART_STATE_BUSY_RX;return HAL_OK;}

@@ -2,7 +2,7 @@
 "use strict";
 let waiting=null,timer=null,heartbeatBusy=false;
 const names=["手动调试","仅循迹","视觉自动流程","动作组 / 任务","单独视觉对准"];
-const stages=["待命","等待视觉就绪","低速接近物块","物块对准","对准后等待","巡迹找红环","红环对准","红环已对准，保持停车"];
+const stages=["待命","等待视觉就绪","固定直行接近物块","物块对准","对准后等待","巡迹找红环","红环对准","红环已对准，保持停车"];
 const valid=()=>!!fresh()&&!!controlSnapshot&&performance.now()-lastControlMs<1200;
 function reset(){clearTimeout(timer);timer=null;waiting=null;heartbeatBusy=false;}
 function render(){
@@ -12,7 +12,7 @@ function render(){
  }
  text("controlCurrent",live?(names[s.mode]??s.mode):"等待支持模式切换的新固件");
  if(live)text("mode",locked?"已锁存失能":names[s.mode]??s.mode);
- text("controlStage",live?(s.mode===2?stages[s.stage]+(s.wait?" · 剩余"+(s.wait/1000).toFixed(1)+"秒":""):s.mode===3?"动作组执行中；完成后保持停车":"自动流程已退出，不会计时恢复")+(s.reason===1?" · 上位机心跳超时，已退回手动":s.reason===2?" · 已由任务接管":s.reason===3?" · 物块视觉断流，已退回手动":s.reason===4?" · 循迹视觉断流，已退回手动":""):"上电默认手动；切换模式会先停车。");
+ text("controlStage",live?(s.mode===2?stages[s.stage]+(s.wait?" · 剩余"+(s.wait/1000).toFixed(1)+"秒":""):s.mode===3?"动作组执行中；完成后保持停车":"自动流程已退出，不会计时恢复")+(s.reason===1?" · 上位机心跳超时，已退回手动":s.reason===2?" · 已由任务接管":s.reason===3?" · 物块视觉断流，已退回手动":s.reason===4?" · 循迹视觉断流，已退回手动":""):"上电自动流程由robot_config.h配置；切换模式会先停车。");
  if(live&&s.mode===2){
   document.getElementById("agLinePause").disabled=locked||!!waiting;
   for(const id of ["axisEnable","moveAxis","dmEnable","moveDm","servoEnable","servoMove","servoMinus","servoPlus","gripClose","gripOpen","gripApply","startVision","applyAccel"])document.getElementById(id).disabled=true;

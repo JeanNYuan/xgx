@@ -5,37 +5,40 @@
 #include <stdint.h>
 
 /* ---- Geometry, millimetres, measured by the mechanical team ------------- */
-#define CHASSIS_TRACK_WIDTH_MM     262.4f  /* left-to-right wheel centre distance */
-#define CHASSIS_WHEEL_BASE_MM      224.0f  /* front-to-back wheel centre distance */
+#define CHASSIS_TRACK_WIDTH_MM 262.4f /* left-to-right wheel centre distance */
+#define CHASSIS_WHEEL_BASE_MM 224.0f  /* front-to-back wheel centre distance */
 
 /* Wheel outer diameter. CONFIRM THIS before trusting any mm/s number: every
    speed scales linearly with it, a wrong value just makes the car faster or
    slower than asked, never misdirected. */
-#define CHASSIS_WHEEL_DIAMETER_MM   60.0f
+#define CHASSIS_WHEEL_DIAMETER_MM 60.0f
 
 /* Corner index order. Do not reorder without redoing the kinematics. */
 enum
 {
-    WHEEL_FL = 0,   /* left front  */
-    WHEEL_RL = 1,   /* left rear   */
-    WHEEL_FR = 2,   /* right front */
-    WHEEL_RR = 3,   /* right rear  */
+    WHEEL_FL = 0, /* left front  */
+    WHEEL_RL = 1, /* left rear   */
+    WHEEL_FR = 2, /* right front */
+    WHEEL_RR = 3, /* right rear  */
     WHEEL_COUNT = 4
 };
 
 /* Body-frame velocity. */
 typedef struct
 {
-    float vx;      /* mm/s, positive = towards the nose   */
-    float vy;      /* mm/s, positive = towards the left   */
-    float omega;   /* rad/s, positive = counter-clockwise seen from above */
+    float vx;    /* mm/s, positive = towards the nose   */
+    float vy;    /* mm/s, positive = towards the left   */
+    float omega; /* rad/s, positive = counter-clockwise seen from above */
 } ChassisVelocity;
 
 void Chassis_Init(void);
 
 /* Per strafe direction: FL, RL, FR, RR lateral gains, forward drift ratio,
    yaw tangent ratio. Defaults {1,1,1,1,0,0}; RAM only. */
-typedef struct { float value[6]; } ChassisStrafeTrim;
+typedef struct
+{
+    float value[6];
+} ChassisStrafeTrim;
 extern ChassisStrafeTrim chassis_strafe_trim[2]; /* 0 left, 1 right */
 extern uint32_t chassis_trim_revision;
 bool Chassis_SetStrafeTrim(uint8_t direction, const float value[6]);
