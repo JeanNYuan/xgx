@@ -631,9 +631,19 @@ def stage_ring(img):
     dy = int(ry - GRAB_Y)
     deg = math.degrees(math.atan(dx / F_PX))
     deg_x100 = int(deg * 100)
-    ring_align_cnt += 1
-    state = 2                      # stop on sight, no position gate
-    return TARGET, dx, -dy, deg_x100, True, state
+    # Same two-gate scheme as the 2nd block: state=2 when the ring enters the
+    # center band (F407 stops and enters the align loop), but aligned=True only
+    # when the loop has driven it to the exact grab center. This lets F407's
+    # centered gate (|dx|<=6,|dy|<=8) actually converge before middle_done.
+    in_band = (abs(dx) <= 30)
+    if in_band:
+        ring_align_cnt += 1
+        state = 2
+    else:
+        ring_align_cnt = 0
+        state = 1
+    aligned = (abs(dx) <= 6 and abs(dy) <= 8)
+    return TARGET, dx, -dy, deg_x100, aligned, state
 
 
 def main():
