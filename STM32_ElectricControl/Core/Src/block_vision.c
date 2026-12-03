@@ -98,7 +98,12 @@ void BlockVision_Update(void)
  if((!middle_approach||ring_watch)&&expected_phase&&!simulated&&!phase_seen&&now-last_phase_tx>=500U){char command[40];int n=snprintf(command,sizeof(command),"$PHASE,%lu,%u,%c\n",(unsigned long)session_id,expected_phase,target);(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)command,(uint16_t)n,5);last_phase_tx=now;}
  if(!phase_seen||now-block_vision.last_frame_ms>=FRAME_TIMEOUT_MS){if(actuate)Chassis_Stop();aligned_count=0;grab_latched=false;block_vision.phase=1;return;}
  bool valid=(expected_phase?block_vision.state==1||block_vision.state==2:block_vision.state==0)&&Color(block_vision.color)&&(target=='?'||block_vision.color==target);
- bool centered=valid&&block_vision.aligned&&abs(block_vision.dx)<=6&&abs(block_vision.dy)<=8&&abs(block_vision.deg_x100)<=(expected_phase>=4?200:300);
+ /* K230 reports state=2 after its own center-band confirm (|dx|<=30 for the
+    second block). Trust that directly: re-checking |dx|<=6 here rejected a
+    block at dx=-28, so aligned_count never grew, middle_done never set, the
+    5s wait never started and ring mode was never entered. */
+ bool k230_confirmed=(block_vision.state==2U);
+ bool centered=valid&&(k230_confirmed||(block_vision.aligned&&abs(block_vision.dx)<=6&&abs(block_vision.dy)<=8&&abs(block_vision.deg_x100)<=(expected_phase>=4?200:300)));
  if(processed!=block_vision.frames){
   processed=block_vision.frames;
   if(aligned_color!=block_vision.color){aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;aligned_color=block_vision.color;}
