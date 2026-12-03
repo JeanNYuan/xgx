@@ -105,6 +105,7 @@ static uint32_t middle_align_done_ms; /* 对准完成时刻，0=未完成；5秒
 static bool middle_line_resumed;      /* 已恢复巡线，进入正常巡线阶段 */
 static bool middle_ring_watch;        /* 已切红环模式 */
 static uint32_t middle_ring_align_ms; /* 红环对准停稳时刻，0=未完成 */
+static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f}; /* 上电放行段写死直行，不巡线 */
 #endif
 
 #if defined(ZDT42_VISION_TARGET)
@@ -307,10 +308,8 @@ int main(void)
         }
         if (!middle_started && middle_block_ready)
         {
-            /* 物块摄像头起来了才放行：降速 120 并进入巡线(跟线不跑偏)。 */
-            (void)LineFollow_SetSpeed(120.0f);
-            LineFollow_Start();          /* armed=true，之后每帧 LineFollow_Update 以120巡线 */
-            robot_can.vision_enabled = 1U;
+            /* 物块摄像头起来了才放行：写死 120mm/s 直行，不巡线（这段路不要跟线）。 */
+            (void)Chassis_SetVelocity(&middle_velocity);
             middle_started = true;
         }
         /* 对准停稳：记录时刻；BlockVision 内部已冻结底盘与龙门架。 */
