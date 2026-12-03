@@ -15,6 +15,9 @@
 #define STREAM_TIMEOUT_MS 400U   /* 放宽到 400ms：单帧抖动不再误判断流，车保持上一帧速度继续走 */
 #define STALL_STOP_MS    2000U   /* 连续 2s 无有效帧才真停车，避免失控 */
 #define RUN_RETRY_MS 500U
+/* 十字 CD：巡线启动后 2s 内只计数不停车，挡住启动/恢复瞬间的横杠误判
+   （K230 侧同样有 2s CD，这里是 F407 侧第二道保险）。 */
+#define CROSS_ARM_DELAY_MS 2000U
 #define LINE_SPEED_MM_S 360.0f   /* 前进速度 360 mm/s（实测极限，400/500偏快） */
 
 /* Normalize the pixel error to +/-1. The output is yaw rate in rad/s. */
@@ -46,6 +49,7 @@ static bool stream_seen;
 static bool valid_sample;
 static bool sample_pending;
 static uint32_t last_run_ms;
+static uint32_t cross_cd_until_ms;   /* 十字 CD 截止时刻（HAL_GetTick 毫秒） */
 static uint32_t last_steer_ms;
 static uint32_t last_pid_ms;
 static float omega_filtered;
@@ -138,6 +142,12 @@ static void Hold(LineFollowState state)
 static void OnCross(void)
 {
     ++line_follow.cross_count;
+    /* ★CD 内只计数不停车：刚启动/刚恢复巡线时画面未稳，横杠候选常驻会误报。
+       (int32_t)(until - now) > 0 为溢出安全的"截止时间未到"判断。 */
+    if ((int32_t)(cross_cd_until_ms - HAL_GetTick()) > 0)
+    {
+        return;   /* 仍在 CD 中 */
+    }
     if (armed)
     {
         LineFollow_Pause();   /* 停底盘 + 发 $STOP 让 K230 也暂停 */
@@ -231,6 +241,7 @@ static void ParseByte(uint8_t byte,uint32_t now)
 void LineFollow_Init(UART_HandleTypeDef *uart)
 {
     vision_uart = uart;
+    cross_cd_until_ms = 0U;   /* 未 Start 前不挡；Start 时统一置 now+2s */
     (void)LineFollow_SetGains(LINE_FOLLOW_KP, LINE_FOLLOW_KI, LINE_FOLLOW_KD);
     ArmReceive();
 }
@@ -275,6 +286,7 @@ void LineFollow_Start(void)
     line_follow.seq = 0U;
     line_follow.flags = 0U;
     line_follow.cross_count = 0U;
+    cross_cd_until_ms = HAL_GetTick() + CROSS_ARM_DELAY_MS;  /* ★启动后 2s 十字只计数不停车 */
     line_follow.target_vx_mm_s = 0.0f;
     line_follow.target_vy_mm_s = 0.0f;
     line_follow.target_omega_rad_s = 0.0f;

@@ -57,7 +57,8 @@ _debug_log_last    = 0
 
 
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
-              flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen):
+              flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen,
+              cd_left=0):
     """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
@@ -65,7 +66,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     if not _debug_log_init:
         try:
             with open(DEBUG_LOG_PATH, "w") as f:
-                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen\n")
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen,cd_left\n")
             _debug_log_init = True
             _debug_log_last = -DEBUG_LOG_INTERVAL
         except Exception:
@@ -75,7 +76,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     _debug_log_last = now_ms
     try:
         with open(DEBUG_LOG_PATH, "a") as f:
-            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d\n" %
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d,%d\n" %
                     (now_ms, int(fps),
                      -1 if line_x is None else line_x,
                      -9999 if raw_error is None else raw_error,
@@ -84,7 +85,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
                      -1 if thr is None else thr,
                      1 if fit else 0, lost, cross,
                      -9999 if fiterr is None else fiterr,
-                     -1 if hbest is None else hbest, hcnt, hseen))
+                     -1 if hbest is None else hbest, hcnt, hseen, cd_left))
     except Exception:
         pass
 
@@ -106,6 +107,9 @@ IGNORE_CROSS         = False  # False=检测十字并报 $CROSS + flags.bit0，F
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
+# ★CD 冷却（用户要求）：巡线启动后 2 秒内不允许报十字；每次报完再锁 2 秒。
+#   原因：横杠候选(hbest 6~8)常驻，启动瞬间/恢复瞬间画面抖一下就误判成十字。
+CROSS_ARM_DELAY_MS   = 2000
 # ★十字横线滤波参数：多候选分别跟踪，避免三条横线时位置跳变误触发
 HLINE_MIN_RUN        = 3      # 连续黑采样点门限（8px/点，640 基准下 24px）
 HLINE_MATCH_PX       = 24     # 同一条横线的 y 容差（实际像素）
@@ -1116,6 +1120,11 @@ def run_refcar(pl, uart, proto):
         cross_armed = True       # 同一十字只报一次
         cross_event_until = 0    # flags.bit0 保持截止时刻
         cross_track = None       # 当前正在计时的横线跟踪对象（换线即重新计时）
+        # ★CD：巡线启动时刻 + 上次十字触发时刻。启动后 2s 或触发后 2s 内都不报。
+        #   同 session 重复 $RUN 不重置启动时刻（主控每 500ms 重发，重置会永远不触发）。
+        cross_cd_start_ms = 0     # 0=尚未启动；首次 $RUN 时置 time.ticks_ms()
+        cross_last_fire_ms = 0    # 0=尚未触发过；首次 $RUN 时与 start 对齐
+        cd_left = 0               # 本帧剩余 CD(ms)，写日志用
 
         # 输出暂停（0x20 CTRL）
         paused = False
@@ -1162,6 +1171,14 @@ def run_refcar(pl, uart, proto):
                             cross_start_ms = 0
                             cross_rearm = 0
                             cross_track = None
+                            # ★CD 从"真正开始跑"算起；同 session 重复 $RUN 不重置
+                            if cross_cd_start_ms == 0:
+                                cross_cd_start_ms = time.ticks_ms()
+                                cross_last_fire_ms = cross_cd_start_ms
+                                # 启动时清掉多横线跟踪器，避免上一轮残留横杠立刻触发
+                                # 只原地清空列表；_hline_selected 每帧由 tracker 重算，不必动
+                                _hline_tracks[:] = []
+                                print(">>> 十字CD 启动 %dms 内不触发" % CROSS_ARM_DELAY_MS)
                             print(">>> $RUN 开始寻线 session=%d (已报十字 %d)" % (SESSION, cross_count))
                         elif ln == "$STOP":
                             # V3: STOP 暂停输出；同会话恢复后色环 ID 继续递增，不清理会话
@@ -1311,11 +1328,25 @@ def run_refcar(pl, uart, proto):
             # -----------------------------
             # 3. 十字事件状态机（每个十字只报一次，事件保持 300ms）
             # -----------------------------
+            # ★CD 冷却：启动后 2s 内、以及每次触发后 2s 内，都禁止报十字。
+            #   取两个剩余时间的较大者；cross_cd_start_ms=0 表示还没收到 $RUN。
+            cd_left = 0
+            if cross_cd_start_ms:
+                cd_left = max(
+                    CROSS_ARM_DELAY_MS - time.ticks_diff(now_ms, cross_cd_start_ms),
+                    CROSS_ARM_DELAY_MS - time.ticks_diff(now_ms, cross_last_fire_ms))
+                if cd_left < 0:
+                    cd_left = 0
+
             if IGNORE_CROSS:
                 # ★第一步：彻底忽略十字——不清零 cross_rearm、不 self-stop，
                 #   不报 $CROSS，flags.bit0 也不置位。管它有没有横杠都照常跑。
                 cross_start_ms = 0
                 cross_event_until = 0
+                cross_track = None
+            elif cd_left > 0:
+                # ★CD 中：连计时都不做，回来后从零开始确认一条稳定横线
+                cross_start_ms = 0
                 cross_track = None
             elif has_horizontal_line:
                 cross_rearm = 0
@@ -1329,6 +1360,7 @@ def run_refcar(pl, uart, proto):
                     cross_armed = False
                     cross_count += 1
                     cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
+                    cross_last_fire_ms = now_ms   # ★触发后重新锁 2 秒 CD
                     print(">>> 十字事件 #%d 确认 y=%d run=%d seen=%d jitter=%.1f"
                           % (cross_count, selected["y"], selected["strength"],
                              selected["seen"], selected["jitter"]))
@@ -1377,7 +1409,8 @@ def run_refcar(pl, uart, proto):
                       fit_mode_active, lost_count, cross_event,
                       current_fit_error, line_state["hline_best"],
                       line_state["hline_count"],
-                      _hline_selected["seen"] if _hline_selected else 0)
+                      _hline_selected["seen"] if _hline_selected else 0,
+                      cd_left)
 
             # -----------------------------
             # 5. 绘制显示
