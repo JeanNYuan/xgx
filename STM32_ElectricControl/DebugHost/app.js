@@ -99,6 +99,7 @@ function refreshButtons(){
  window.XgxGroups?.render();
  window.XgxControl?.render();
  window.XgxCoordinates?.render();
+ if(dmZeroSnapshot?.safetyFault)for(const id of ["dmEnable","moveDm","applyDmRoute","dmSetZero"])if(document.getElementById(id))document.getElementById(id).disabled=true;
 }
 function finishPending(seq,error){const item=pending.get(seq);if(!item)return;clearTimeout(item.timer);clearTimeout(item.retryTimer);pending.delete(seq);if(error)item.reject(error);else item.resolve();}
 function rejectPending(reason){for(const seq of [...pending.keys()])finishPending(seq,Error(reason));}
@@ -165,7 +166,9 @@ function received(frame){
  serialFrames++;text("serialFrames",serialFrames);
  if(frame.kind===40){try{poseSnapshot=P.poseTelemetry(frame.payload);lastPoseMs=performance.now();window.XgxCoordinates?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===39){try{controlSnapshot=P.controlTelemetry(frame.payload);lastControlMs=performance.now();window.XgxControl?.receive();refreshButtons();}catch(e){log(e.message);}return;}
- if(frame.kind===37){try{dmZeroSnapshot=P.dmZeroTelemetry(frame.payload);lastDmZeroMs=performance.now();window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
+ if(frame.kind===37){try{const previousSafetyCount=dmZeroSnapshot?.safetyCount;dmZeroSnapshot=P.dmZeroTelemetry(frame.payload);lastDmZeroMs=performance.now();
+ if(dmZeroSnapshot.safetyFault&&dmZeroSnapshot.safetyCount!==previousSafetyCount){const why=["","实际位置到达−5rad限位","实际运动方向反了","越过本次运动范围","运动中反馈中断","反馈角度跳变/绕圈","运动中电机失能或故障"][dmZeroSnapshot.safetyFault]||"未知保护";notify("云台保护已锁存："+why+"；检查线路和实际位置后复位。",true);}
+ window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===36){try{gripperSnapshot=P.gripperTelemetry(frame.payload);lastGripperMs=performance.now();deviceStore.gripper(gripperSnapshot,lastGripperMs);window.XgxGripper?.render();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===35){try{window.XgxGroups?.receive(frame.payload);}catch(e){log(e.message);}return;}
  if(frame.kind===34){try{servoSnapshot=P.servoTelemetry(frame.payload);lastServoMs=performance.now();deviceStore.servos(servoSnapshot,lastServoMs);renderServos();refreshButtons();}catch(e){log(e.message);}return;}

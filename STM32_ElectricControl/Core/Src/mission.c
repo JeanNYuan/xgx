@@ -74,7 +74,7 @@ static bool ServoReady(unsigned id)
 }
 static bool DmReady(void)
 {
-    return dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U && dm4310.state == 1U;
+    return !dm4310.safety_fault && dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U && dm4310.state == 1U;
 }
 static bool StepReady(const uint8_t *p)
 {
@@ -485,6 +485,12 @@ static bool Stationary(void)
 }
 void Mission_Update(void)
 {
+    if (Running() && mission.mode != MISSION_DRY_RUN && dm4310.safety_fault)
+    {
+        Mission_Stop(3U);
+        return;
+    }
+
     if (!robot_can.vision_enabled)
         LineFollow_DiscardPausedInput();
     if (robot_can.disable_latched)

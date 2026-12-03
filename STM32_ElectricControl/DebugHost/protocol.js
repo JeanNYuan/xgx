@@ -80,7 +80,7 @@ function gripperTelemetry(payload){
  return {time:u(1),initialized:!!u(2),enabled:!!u(3),pulse:u(4),target:u(5),close:u(6),open:u(7),moving:!!u(8),remaining:u(9),completed:u(10),commands:u(11),errors:u(12),fault:u(13),latched:!!u(14),frequency:u(15)};
 }
 function dmZeroTelemetry(payload){
- if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5)};
+ if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5),safetyFault:u(6),safetyCount:u(7)};
 }
 function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255,cycle:u(44)>>>24};}
 function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-5&&q<=-1;}

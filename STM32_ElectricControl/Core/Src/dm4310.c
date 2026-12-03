@@ -57,9 +57,74 @@ static bool Special(uint8_t code)
     return Send(special_id, data);
 }
 
+
+/* Cable-safe continuous coordinate route. No modulo/shortest-angle remapping. */
+#define DM_ROUTE_LOOKAHEAD_RAD 0.15f
+#define DM_ROUTE_DEVIATION_RAD 0.12f
+static float route_start, route_best, route_previous;
+static int route_direction;
+static uint32_t route_previous_ms;
+static void SafetyTrip(uint32_t reason)
+{
+    if (!dm4310.safety_fault)
+    {
+        dm4310.safety_fault = reason;
+        ++dm4310.safety_count;
+        dm4310.safety_position_rad = dm4310.position_rad;
+        dm4310.safety_target_rad = target_position;
+    }
+    CancelStream();
+    disable_pending = true;
+    if (bus)
+        (void)HAL_CAN_AbortTxRequest(bus, CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+    (void)Special(0xFDU); /* Immediate disable, then Poll retries until confirmed. */
+    last_tx_ms = HAL_GetTick();
+}
+static void SafetyObserve(void)
+{
+    float q = dm4310.position_rad;
+    uint32_t now = HAL_GetTick();
+    if (dm4310.state == 1U && (!isfinite(q) || q <= DM4310_MIN_RAD))
+    {
+        SafetyTrip(1U);
+        return;
+    }
+    if (!streaming)
+        return;
+    if (dm4310.state != 1U)
+    {
+        SafetyTrip(6U);
+        return;
+    }
+    if (now - route_previous_ms <= 100U && fabsf(q - route_previous) > 0.7f)
+    {
+        SafetyTrip(5U); /* Wrapped/jumping coordinates cannot safely steer cables. */
+        return;
+    }
+    route_previous = q;
+    route_previous_ms = now;
+    float low = fminf(route_start, target_position) - DM_ROUTE_DEVIATION_RAD;
+    float high = fmaxf(route_start, target_position) + DM_ROUTE_DEVIATION_RAD;
+    if (q < low || q > high)
+    {
+        SafetyTrip(3U);
+        return;
+    }
+    if ((route_direction > 0 && q < route_best - DM_ROUTE_DEVIATION_RAD) ||
+        (route_direction < 0 && q > route_best + DM_ROUTE_DEVIATION_RAD))
+    {
+        SafetyTrip(2U);
+        return;
+    }
+    if (route_direction > 0) route_best = fmaxf(route_best, q);
+    if (route_direction < 0) route_best = fminf(route_best, q);
+}
+
 HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can)
 {
     bus = can;
+    dm4310.safety_fault = dm4310.safety_count = 0U;
+    dm4310.safety_position_rad = dm4310.safety_target_rad = 0.0f;
     dm4310.start_status = HAL_ERROR;
     streaming = false;
     disable_latched = false;
@@ -98,7 +163,13 @@ HAL_StatusTypeDef Dm4310_Init(CAN_HandleTypeDef *can)
 
 bool Dm4310_Enable(void)
 {
-    if (disable_latched || disable_pending || dm4310.zero_state == 1U)
+    if (dm4310.online && dm4310.position_rad <= DM4310_MIN_RAD)
+    {
+        SafetyTrip(1U);
+        return false;
+    }
+
+    if (disable_latched || dm4310.safety_fault || disable_pending || dm4310.zero_state == 1U)
     {
         return false;
     }
@@ -108,7 +179,7 @@ bool Dm4310_Enable(void)
 static bool SetTarget(float position, float velocity)
 {
     uint32_t now = HAL_GetTick();
-    if (disable_latched || disable_pending || dm4310.zero_state == 1U || !bus ||
+    if (disable_latched || dm4310.safety_fault || disable_pending || dm4310.zero_state == 1U || !bus ||
         dm4310.start_status != HAL_OK || !dm4310.online || now - dm4310.updated_ms >= 500U ||
         dm4310.state != 1U || !isfinite(position) || !isfinite(velocity) ||
         fabsf(position) > 12.5f || velocity <= 0.0f)
@@ -119,6 +190,9 @@ static bool SetTarget(float position, float velocity)
         (void)HAL_CAN_AbortTxRequest(bus, CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
     target_position = position;
     target_velocity = velocity;
+    route_start = route_best = route_previous = dm4310.position_rad;
+    route_previous_ms = now;
+    route_direction = position > route_start + 0.02f ? 1 : position < route_start - 0.02f ? -1 : 0;
     streaming = true;
     last_tx_ms = now - 20U;
     return true;
@@ -160,7 +234,7 @@ bool Dm4310_SetWorldPosition(float degrees, float speed)
 }
 int32_t Dm4310_SetWorldConfig(float q, float angle, float direction)
 {
-    if (disable_latched)
+    if (disable_latched || dm4310.safety_fault)
         return -3;
     if (!isfinite(q) || fabsf(q) > 12.5f || !isfinite(angle) ||
         (direction != 1.0f && direction != -1.0f))
@@ -200,7 +274,7 @@ bool Dm4310_Disable(void)
 int32_t Dm4310_SetZero(void)
 {
     uint32_t now = HAL_GetTick();
-    if (disable_latched)
+    if (disable_latched || dm4310.safety_fault)
         return -3;
     if (!bus || dm4310.start_status != HAL_OK || !dm4310.online || now - dm4310.updated_ms >= 500U)
         return -4;
@@ -274,11 +348,14 @@ void Dm4310_Poll(void)
         dm4310.updated_ms = now;
         dm4310.online = 1U;
         ++dm4310.received;
+        SafetyObserve();
         if (dm4310.state != 1U)
         {
             CancelStream();
         }
     }
+    if (streaming && now - dm4310.updated_ms >= 150U)
+        SafetyTrip(4U);
     if (now - dm4310.updated_ms >= 500U)
     {
         dm4310.online = 0U;
@@ -307,8 +384,12 @@ void Dm4310_Poll(void)
     else if (streaming && now - last_tx_ms >= 20U)
     {
         uint8_t data[8];
-        /* Direct POS_VEL target; no F407 acceleration or intermediate positions. */
-        memcpy(data, &target_position, 4U);
+        /* Small same-direction waypoints prevent shortest-path full turns.
+           Velocity remains the requested POS_VEL limit; no acceleration ramp. */
+        float delta = target_position - dm4310.position_rad;
+        float commanded_position = dm4310.position_rad +
+            fminf(DM_ROUTE_LOOKAHEAD_RAD, fmaxf(-DM_ROUTE_LOOKAHEAD_RAD, delta));
+        memcpy(data, &commanded_position, 4U);
         memcpy(data + 4, &target_velocity, 4U);
         last_tx_ms = now;
         (void)Send(0x100U + DM4310_CAN_ID, data);

@@ -10,7 +10,7 @@ async function waitFor(predicate,check,message){
 function dmFresh(){return !!fresh()&&snapshot.dm.online&&snapshot.dm.age+Math.max(0,performance.now()-lastTelemetry)<500;}
 function servoReady(){const s=servoSnapshot?.items.find(x=>x.id===7);return s&&servoControlReady(s)&&servoFieldFresh(s,3,s.loadAge)&&servoFieldFresh(s,4,s.modeAge)?s:null;}
 async function dm(sender,check){
- check();if(!dmFresh())throw Error("DM4310反馈过期或离线，未发送目标");
+ check();if(dmZeroSnapshot?.safetyFault)throw Error("云台安全保护已锁存，请先检查线路和位置后复位，禁止自动重使能");if(!dmFresh())throw Error("DM4310反馈过期或离线，未发送目标");
  if(![0,1].includes(snapshot.dm.state))throw Error("DM4310处于故障状态，请先处理故障");
  if(dmZeroSnapshot?.state===1)throw Error("云台正在设置零点，请等待回读完成");
  if(snapshot.dm.state===1)return;

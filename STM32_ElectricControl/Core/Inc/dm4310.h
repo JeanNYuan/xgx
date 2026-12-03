@@ -31,6 +31,10 @@ typedef struct
     uint32_t state;
     float position_rad, velocity_rad_s, torque_nm;
     uint32_t mos_temperature, rotor_temperature;
+    /* Latched until MCU reset: 1 lower limit,2 wrong direction,3 route overshoot,
+       4 feedback timeout,5 coordinate jump,6 unexpected motor disable/fault. */
+    uint32_t safety_fault, safety_count;
+    float safety_position_rad, safety_target_rad;
     HAL_StatusTypeDef start_status;
     uint32_t zero_state, zero_count, zero_requests,
         zero_sent_ms; /* 0 idle,1 waiting,2 near-zero feedback,3 timeout,4 canceled */

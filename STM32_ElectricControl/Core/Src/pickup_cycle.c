@@ -82,7 +82,7 @@ static bool AxisFresh(unsigned id)
 }
 static bool DmFresh(void)
 {
-    return dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U &&
+    return !dm4310.safety_fault && dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U &&
            isfinite(dm4310.position_rad);
 }
 static bool ServoFresh(void)

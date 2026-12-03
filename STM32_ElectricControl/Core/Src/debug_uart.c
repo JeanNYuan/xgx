@@ -355,8 +355,7 @@ static void Configuration(uint32_t now)
     (void)Queue(0x21U, now, p, sizeof(p));
     uint8_t zero[32] = {0};
     const uint32_t z[] = {
-        1U, now, dm4310.zero_state, dm4310.zero_count, dm4310.zero_requests, dm4310.zero_sent_ms,
-        0U, 0U};
+        1U, now, dm4310.zero_state, dm4310.zero_count, dm4310.zero_requests, dm4310.zero_sent_ms, dm4310.safety_fault, dm4310.safety_count};
     for (unsigned i = 0; i < 8; i++)
         Put32(zero + i * 4U, z[i]);
     (void)Queue(0x25U, now, zero, sizeof(zero));
