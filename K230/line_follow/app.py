@@ -57,7 +57,7 @@ _debug_log_last    = 0
 
 
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
-              flags, thr, fit, lost, cross, fiterr):
+              flags, thr, fit, lost, cross, fiterr, hbest):
     """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
@@ -65,7 +65,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     if not _debug_log_init:
         try:
             with open(DEBUG_LOG_PATH, "w") as f:
-                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr\n")
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest\n")
             _debug_log_init = True
             _debug_log_last = -DEBUG_LOG_INTERVAL
         except Exception:
@@ -75,7 +75,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     _debug_log_last = now_ms
     try:
         with open(DEBUG_LOG_PATH, "a") as f:
-            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s\n" %
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d\n" %
                     (now_ms, int(fps),
                      -1 if line_x is None else line_x,
                      -9999 if raw_error is None else raw_error,
@@ -83,7 +83,8 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
                      steer, place, flags,
                      -1 if thr is None else thr,
                      1 if fit else 0, lost, cross,
-                     -9999 if fiterr is None else fiterr))
+                     -9999 if fiterr is None else fiterr,
+                     -1 if hbest is None else hbest))
     except Exception:
         pass
 
@@ -156,7 +157,12 @@ MIN_LINE_POINTS = 5
 # ★ 单线赛道适配（模拟验证版）：底部中央单 ROI 直接找线中心，
 #   替换参考项目的双线 ROI + LINE_SPACE 虚拟中线（我们赛道只有一条胶带）
 LINE_ROI_BASE = (60, 400, 520, 80)
-HORIZONTAL_ROI_BASE = (270, 20, 100, 100)
+# ★十字横线检测 ROI：原来 (270,20,100,100) 只覆盖画面最上方一条窄带，
+#   实际十字横杠经常不在那里，导致 has_horizontal_line 永远 False。
+#   改为覆盖画面中部大片区域，靠"连续横向黑像素"区分横杠和竖线。
+HORIZONTAL_ROI_BASE = (240, 60, 160, 360)
+# 最近一帧横线检测的最佳连续黑像素数（仅调试日志用）
+_hline_best_count = 0
 
 CALIB_CENTER_BASE = 320
 
@@ -594,55 +600,49 @@ def get_vertical_line_position_from_gray(img, roi, layout):
 
 
 def get_horizontal_line_from_gray(img, roi, layout):
+    """检测十字横杠：统计每一行"连续"黑像素长度，而不是整行黑像素总数。
+
+    竖线在某行只会贡献 1~2 个采样点；十字横杠会横向连续贡献很多点。
+    这样 ROI 可以放宽到覆盖整条赛道，仍不会被普通竖线误触发。
+    """
+    global _hline_best_count
     x, y, w, h = roi
 
     best_y = None
-    best_count = 0
+    best_run = 0
 
     x_end = x + w
     y_end = y + h
 
-    if layout == 0:
-        for yy in range(y, y_end, SCAN_H_STEP):
-            black_count = 0
-
-            for xx in range(x, x_end, SCAN_H_STEP):
+    for yy in range(y, y_end, SCAN_H_STEP):
+        run = 0
+        row_best = 0
+        for xx in range(x, x_end, SCAN_H_STEP):
+            if layout == 0:
                 r = int(img[0, yy, xx])
                 g = int(img[1, yy, xx])
                 b = int(img[2, yy, xx])
-
-                gray = (r + (g << 1) + b) >> 2
-
-                if gray < BLACK_GRAY_THRESHOLD:
-                    black_count += 1
-
-            if black_count > best_count:
-                best_count = black_count
-                best_y = yy
-
-    else:
-        for yy in range(y, y_end, SCAN_H_STEP):
-            black_count = 0
-
-            for xx in range(x, x_end, SCAN_H_STEP):
+            else:
                 r = int(img[yy, xx, 0])
                 g = int(img[yy, xx, 1])
                 b = int(img[yy, xx, 2])
+            gray = (r + (g << 1) + b) >> 2
 
-                gray = (r + (g << 1) + b) >> 2
+            if gray < BLACK_GRAY_THRESHOLD:
+                run += 1
+                if run > row_best:
+                    row_best = run
+            else:
+                run = 0
 
-                if gray < BLACK_GRAY_THRESHOLD:
-                    black_count += 1
+        if row_best > best_run:
+            best_run = row_best
+            best_y = yy
 
-            if black_count > best_count:
-                best_count = black_count
-                best_y = yy
-
-    min_black_count = max(6, (w // SCAN_H_STEP) // 3)
-
-    if best_count >= min_black_count:
+    _hline_best_count = best_run
+    # 3 个连续采样点 = 24px@640 基准；普通竖线宽度通常 1~2 个采样点。
+    if best_run >= 3:
         return best_y
-
     return None
 
 
@@ -772,6 +772,7 @@ def get_line_state(img, cam_w, cam_h, layout):
         "error": error,
         "place": place,
         "horizontal_line_y": horizontal_line_y,
+        "hline_best": _hline_best_count,
         "line_roi": line_roi,
         "horizontal_roi": horizontal_roi,
         "sx": sx,
@@ -1258,7 +1259,7 @@ def run_refcar(pl, uart, proto):
                       raw_error, send_error, latest_error_px, place,
                       latest_flags, BLACK_GRAY_THRESHOLD,
                       fit_mode_active, lost_count, cross_event,
-                      current_fit_error)
+                      current_fit_error, line_state["hline_best"])
 
             # -----------------------------
             # 5. 绘制显示
