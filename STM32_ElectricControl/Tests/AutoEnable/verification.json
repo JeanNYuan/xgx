@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-03",
+  "recorded_utc": "2026-12-03T09:39:45.149554+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "scope": "Host-only pre-move enable for DM4310 and ID7 turntable",
+  "firmware_unchanged": true,
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "firmware_sha256": "3386a17f84f5074d0fb95f83368f1c72e1d8c34610b49a90bef32fcd71d6fa1d",
+  "tests": {
+    "preparation": "PASS: new enabled feedback, no duplicate enable, cancel/timeout/disconnect/latch/fault and mode guards, selective group preparation",
+    "existing_host": "PASS: servo/DM/PWM command and monitoring regressions; emergency stop works with stale feedback",
+    "actual_browser_mock": "PASS: delayed DM enable before position, group turntable preparation, dry preview no enable, manual cancels delayed target, existing modes/groups/SG90/DM planning flow"
+  },
+  "hardware_operations": false,
+  "sha256": {
+    "DebugHost/action-groups.js": "41137b3ec4025970ba7f7c36c224d52b5078fb1a288fac8f80b8adad8e8c9bc5",
+    "DebugHost/app.js": "f6fd6d9405e644b65ca3dd3cad4ed1a0b3c8642d3e27260bf78594cafc6677c6",
+    "DebugHost/auto-enable.js": "258cd803be0a1498fa5389da39284df6d51221b8a133395bacd7c3d5fadc1c31",
+    "DebugHost/control-modes.js": "915b7da2d316e77b2d6d72b18634231194e44fa517f8c4ae19e7465b9a750555",
+    "DebugHost/dm-motion.js": "02b2f94fd409f89b6c43cbbde69bbca8b698497f9507c586853fb09574d725bb",
+    "DebugHost/index.html": "c6381366c1375571a9f21cb2158c24e435fbbc1c7817be2bd52259349a3e3f54",
+    "Docs/交接说明.md": "c995f2b92affc782eeb35027be4cfc1278cca2da52f677602dd58dd7f00a989f",
+    "Docs/设备/运动前自动使能.md": "4327fbc604cd1d9eb68715e19a4ba6e125d236e2e01506e297bc989952a3560d",
+    "README.md": "2ea64f275cb9e16f75b080f2cb979f19f050673e5684aad1aae55d26f03110fb",
+    "Tests/AutoEnable/host-test.cjs": "acfb5bc5d968b9bfa86fdc521dbfa60308c6eb2f3a02bea567915b1f6f81cd2c",
+    "Tests/Hiwonder/host-test.cjs": "ecf6d6c86abf691aa6b2cd4c67c75a30d6e70d6a1e832b1e58f4edf6dd868644",
+    "Tests/UnifiedHost/browser-fixture.js": "b586dc7c7f987bb6790e57d96c76eaf5541b968107f96a0560dfcd7323a45c7e"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-03",
+  "recorded_utc": "2026-12-03T09:11:24.269996+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "default_mode": "manual",
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "tests": {
+    "native_mode": "passed - default manual; new frames; cancellation during all auto phases; heartbeat/vision/latch; group and line ownership",
+    "wire_protocol": "passed - action32, mode/heartbeat fields, speed limits, fragmented versioned actual-mode telemetry",
+    "browser": "passed - actual unified page with mock serial, mode readback, heartbeat, manual override despite invalid input, original action group and mechanism flow",
+    "regressions": "Hiwonder/UART, Mission/vision/line and DmTrajectory passed"
+  },
+  "hardware_operations": false,
+  "vision_sources_modified": false,
+  "auto_restart_limitation": "Reset block K230 before restarting the existing second-block AUTO_RUN sequence after ring phase.",
+  "sha256": {
+    "Core/Inc/robot_can.h": "26b7e0b7ef56d8fd5bf24ca074d75de75f1dab9e98d5e2dd9f65ec9783d251e2",
+    "Core/Src/control_mode.c": "6a08b33b4d6f88c177dabfed173517622fc150cce3982f96fa1c20c0c96f1a34",
+    "Core/Src/robot_can.c": "c450a84f9ee761b1457e2f6629d3f40200a9d2674cabd70c5237415d75e2a240",
+    "Core\\Inc\\control_mode.h": "308ba49ff1d32f38e3bef3df13f082bbf97b4f0dbac16bc22aa7a55314ffa49e",
+    "Core\\Inc\\robot_can.h": "26b7e0b7ef56d8fd5bf24ca074d75de75f1dab9e98d5e2dd9f65ec9783d251e2",
+    "Core\\Src\\control_mode.c": "6a08b33b4d6f88c177dabfed173517622fc150cce3982f96fa1c20c0c96f1a34",
+    "Core\\Src\\debug_uart.c": "c64147d1efbe41a43d83b2e3aefe7315226a0ada847e507eeeb18157e97bc995",
+    "Core\\Src\\main.c": "3a79136d22b95e77b70e9a58579c6f632f7f860d89c0cfe6ae00fad31f49d050",
+    "Core\\Src\\robot_can.c": "c450a84f9ee761b1457e2f6629d3f40200a9d2674cabd70c5237415d75e2a240",
+    "DebugHost\\action-groups.js": "14dfcf2ec1de97ebf4e83d13147c9bd661f7b154cc1a25511926d6b4e4c9b69c",
+    "DebugHost\\app.js": "fcc25550c05d48219ae850381b91d52795000d65503e1514a8b16547eb038dfd",
+    "DebugHost\\control-modes.js": "4334427180d29455481fcff8c257f22e204c0748d6427509e088089d08c41afe",
+    "DebugHost\\index.html": "090e5a6a647a041cd78e4b2879528e3d60179b97e63fc849f24154caa7e5675c",
+    "DebugHost\\protocol.js": "4efadd462bbdd4ecca5fe29a2336a68666b174060a5383e93e5a469c60128693",
+    "DebugHost\\style.css": "4181cbe862b7fa2111bb3c446d83fe2354b4533293ce2d264bd09f13ae9df73b",
+    "Docs/交接说明.md": "8fa8619fdf34547bf5f053c1485e76434f08bb88f9c29633c6b39d925530f820",
+    "Docs/联调/控制模式切换与调试.md": "ed5c7906e66ea7139e049b1bf370c953ee632ac4a1894ff18823ee0217163d11",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "64519ef20415ff4e55d708da139a2ccbaeb65ef3f46082875bd7ba711ef4cec0",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "3386a17f84f5074d0fb95f83368f1c72e1d8c34610b49a90bef32fcd71d6fa1d",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "d59e4e1835dcb3d5d29c6438245950610f85df17776aaa942f350cc02cf7c3bf",
+    "MDK-ARM\\xiaogongxun.uvprojx": "a9fd14547973942bf5b6aa0d1a43faf5996ff87dc858ae5f7cb77b8e6b6f7f18",
+    "README.md": "0e68a57a05e48e46d9e3391c628d51891c18c2ea13232e9e1dcaf2f1de717d54",
+    "Tests/ControlModes/mode-test.c": "64ee2ed4e926a7a1c275621dd6e8a7443e71a853a5e8958dd4006a42428327a2",
+    "Tests/ControlModes/protocol-test.cjs": "b6e3069924cdc935602d3970c7c3c87bf1e378b200ee4e76c98c2ef7c3f98c12",
+    "Tests/ControlModes/运行验证.ps1": "74309341c2a27f2396b901ebdee0fc3a32b6f3096bdaef4c9bf3b5de544f2186",
+    "Tests/UnifiedHost/browser-fixture.js": "3ea74680c8a222b986d37a758896d5237bbf1ed2d94f46f1c1783db0e28f33a5",
+    "Tests\\ControlModes\\mode-test.c": "64ee2ed4e926a7a1c275621dd6e8a7443e71a853a5e8958dd4006a42428327a2"
+  }
+}

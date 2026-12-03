@@ -1,0 +1,32 @@
+{
+  "recorded_utc": "2026-12-03T13:56:41.778379+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "firmware_unchanged_from": "Tests/WorldGroups/verification.json",
+  "passed": [
+    "AutoEnable: required5/6 axes, new feedback, offline/stall/cancel and existing DM/servo",
+    "Mission: actual firmware runner groups5..12 independently, unused offline devices ignored",
+    "UnifiedHost actual browser mock serial: add/copy groups5..12, name/teach/upload/hash/dryrun/launch/switch, continuous live feedback, original group preserved, old fault isolated, JSON and capacity"
+  ],
+  "hardware_operations": {
+    "connected": false,
+    "flashed": false,
+    "moved": false
+  },
+  "firmware_sha256": {
+    "Core/Src/mission.c": "2b5ec108a1ab495fa2d62e54be06e35d8e73e0ce65fec8b2ac0e6426abc54307",
+    "Core/Src/robot_pose.c": "fde9db0670eb34724841781aa29b21bdf7aecd17f656205d70be3ead0295ca56",
+    "Core/Inc/robot_pose.h": "cb1f5ed143d02991d7d79a0af49d07010d0a4cc3b6123ac5739c5975ef8f9c1a",
+    "Core/Src/debug_uart.c": "6bc03521a93d588bbebddef7c43bc3e8326a40819af2084464150af65bfdd19f",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "c51dd641f19ea86d02f97ae987a5e9d40a23e0635aa8211f0832832796229538",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "5d706009097e7e89c4e83a3e7685ab9eafffc649877ef0bf8830c6f9207b66a5",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "ff88e72c726285bcbc2a36acdb667cfd2f0c96b49fcece261812fd318ba6885b"
+  },
+  "sha256": {
+    "DebugHost/action-groups.js": "9e80a55b52dd2199a268a9b9f39deeef0ffa1ce82ebfed83b92c5f5b1202f61d",
+    "DebugHost/auto-enable.js": "d85e4acaaecd3c0423dfedb714d8d594e1e9a641bb21f66d27205a6f3bd0a3c5",
+    "DebugHost/index.html": "9df5d03dd05c2b9f8b912cab492a44eb96e9a06d72269ec1c36e5de543a87842",
+    "Tests/AutoEnable/host-test.cjs": "de3f3818f2a76777a8b5abe98a61e1d564a848f140cc124d846c317091fa2a5f",
+    "Tests/Mission/mission-test.c": "4aac6b09cd75d578524f90181c0477013b0253263de4948173e9be252ccc44bc",
+    "Tests/UnifiedHost/browser-fixture.js": "9241b06e5158baac5f46d8e72cce62a07e8a9204b6333b15e6b3411a6de9ddd8"
+  }
+}

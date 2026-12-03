@@ -1,0 +1,27 @@
+{
+  "open_us": 2500,
+  "builds": [
+    "ROBOT_MISSION: 0 errors 0 warnings",
+    "ROBOT_CAN: 0 errors 0 warnings",
+    "ZDT42_VISION: 0 errors 0 warnings"
+  ],
+  "existing_groups": "unchanged; update saved1500 close targets manually",
+  "date": "2026-12-03",
+  "sha256": {
+    "DebugHost\\gripper.js": "e4b8e44c66a7423de844dc918226426718c1d2a9b763a67d01a769bf2d68f8b4",
+    "DebugHost\\index.html": "bebed4025a433e9aaff90c8bcfcd45e173830b15047de3d92149e82c745f9d65",
+    "Core\\Inc\\sg90_gripper.h": "f52d46ad686722eb32f0371af08ecc7f4752f2cfe7032d7c7b32dcf79e287c90",
+    "DebugHost\\debug-defaults.js": "f3a1cf393c561c5f4964c42b0d6ec5edd869894f1a2b5493f83a799ad51d5612",
+    "DebugHost\\action-groups.js": "50fa8fd2b7944b35685f9cc935ad9db62e555b9c619e0179fb6a5e5b15c81cc3",
+    "Core\\Src\\robot_can.c": "75576f06fd4f061b1c48cabc17ab76c76fdaaf48ab2c89726bf423476c62d8cd",
+    "MDK-ARM\\robot_mission\\xiaogongxun_mission.elf": "a0eb563d6781e5d3e12fedf0390180479014730a421e54a3f02bcfd9f7c67d97"
+  },
+  "close_us": 1600,
+  "hardware_tested": false,
+  "passed": [
+    "SG90 native driver including hold and ramp",
+    "DefaultsZero regression",
+    "UnifiedHost browser including action groups5..12",
+    "Actual EmberProbe ELF parser / HEX match"
+  ]
+}

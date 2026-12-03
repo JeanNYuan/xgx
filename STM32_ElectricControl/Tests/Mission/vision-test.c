@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "block_vision.c"
+void RobotPose_Send(UART_HandleTypeDef*u){(void)u;}
 static uint32_t tick,moves;static uint8_t*rx;
 volatile RobotCanCommand robot_can;
 uint32_t HAL_GetTick(void){return tick;}

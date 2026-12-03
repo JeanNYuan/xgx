@@ -10,6 +10,13 @@ volatile Zdt42Status zdt42_status[6];
 volatile Zdt42Result zdt42_results[6];
 volatile Dm4310Status dm4310;
 volatile HiwonderServoStatus hiwonder_servo[2];
+#include "robot_pose.c"
+static bool world_valid=true;
+static int32_t last_pulses;static uint8_t last_axis;static float last_dm;
+bool Dm4310_WorldToPosition(float a,float*out){if(!world_valid||!isfinite(a)||!out)return false;float delta=fmodf(a-180,360)*0.0174532925199433f;for(int k=-4;k<=4;k++){float q=-3.14f+delta+k*6.283185307179586f;if(Dm4310_PositionAllowed(q)){*out=q;return true;}}return false;}
+float Dm4310_WorldDegrees(float q){return fmodf(180+(q+3.14f)*57.295779513f+720,360);}
+volatile DmWorldConfig dm_world={-3.14f,180,1,1,1};
+HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef*u,const uint8_t*p,uint16_t n,uint32_t t){(void)u;(void)p;(void)n;(void)t;return HAL_OK;}
 static bool block_on;static uint8_t expected;
 uint32_t HAL_GetTick(void){return tick;}
 bool GripperHw_Init(void){return true;}
@@ -17,8 +24,8 @@ bool GripperHw_Output(bool enabled,uint32_t pulse){(void)enabled;(void)pulse;ret
 void Chassis_Stop(void){}
 bool Chassis_IsReady(void){return ready;}
 bool Zdt42_StopAllFast(void){return true;}
-bool Zdt42_Request(Zdt42Action a,uint8_t id,int32_t speed,int32_t pulses,uint8_t acceleration){(void)id;(void)speed;(void)pulses;(void)acceleration;if(a==ZDT42_MOVE_ABSOLUTE)axis_moves++;return true;}
-bool Dm4310_SetPosition(float p,float speed){(void)p;(void)speed;dm_moves++;dm4310.motion_state=2;return true;}
+bool Zdt42_Request(Zdt42Action a,uint8_t id,int32_t speed,int32_t pulses,uint8_t acceleration){(void)speed;(void)acceleration;last_axis=id;last_pulses=pulses;if(a==ZDT42_MOVE_ABSOLUTE)axis_moves++;return true;}
+bool Dm4310_SetPosition(float p,float speed){last_dm=p;(void)speed;dm_moves++;return true;}
 bool Dm4310_Disable(void){return true;}
 bool Dm4310_Hold(void){return true;}
 int32_t HiwonderServo_Request(HiwonderAction a,uint32_t id,uint32_t pos,uint32_t duration){(void)id;(void)pos;(void)duration;if(a==HIWONDER_MOVE)servo_moves++;return 1;}
@@ -41,6 +48,20 @@ static void aligned(uint8_t color){assert(mission.state==MISSION_ALIGN);block_vi
 static void finish_phase(unsigned phase,uint8_t color){assert(mission.phase==phase);Mission_Update();assert(mission.state==MISSION_ALIGN);aligned(color);assert(mission.state==MISSION_ACT);Mission_Update();}
 static void group(unsigned g,unsigned count,const uint8_t*step){uint8_t p[32]={27};p[1]=(uint8_t)g;put(p+24,count);assert(Mission_Command(27,p)==1);for(unsigned i=0;i<count;i++){memcpy(p,step,32);p[0]=27;p[1]=(uint8_t)g;p[2]=(uint8_t)i;assert(Mission_Command(27,p)==1);}memset(p,0,32);p[0]=27;p[1]=(uint8_t)g;p[3]=255;assert(Mission_Command(27,p)==1);}
 int main(int argc,char**argv){
+ /* Actual mission runner + actual robot_pose conversion: coordinate wire steps. */
+ uint8_t w[32]={27,0,0,6};float a=180,v=1;memcpy(w+8,&a,4);memcpy(w+12,&v,4);put(w+20,5000);
+ assert(ValidStep(w));a=0;memcpy(w+8,&a,4);assert(!ValidStep(w));a=180;memcpy(w+8,&a,4);world_valid=false;assert(!ValidStep(w));world_valid=true;
+ dm4310.online=1;dm4310.state=1;dm4310.updated_ms=tick;dm4310.received=1;mission.mode=MISSION_INJECT_HARDWARE;mission.state=MISSION_TEST_GROUP;
+ assert(Issue(w)&&fabsf(last_dm+3.14f)<1e-5f);dm4310.position_rad=-3.14f;assert(!Reached(w));dm4310.received++;assert(!Reached(w));tick+=251;dm4310.updated_ms=tick;assert(Reached(w));
+ groups[0].count=1;groups[0].ready=true;memcpy(groups[0].raw[0],w,32);Mission_InvalidateGimbalGroups();assert(!groups[0].ready);
+ w[3]=7;w[4]=6;w[6]=94;w[7]=1;float mm=116;memcpy(w+8,&mm,4);assert(!ValidStep(w));
+ assert(RobotPose_ConfigureAxis(6,3200,8,100,0));assert(ValidStep(w));zdt42_status[5].received=1;assert(Issue(w)&&last_axis==6&&last_pulses==6400);
+ zdt42_status[5].position_deg=720;zdt42_results[5]=ZDT42_RESULT_ACK;assert(!Reached(w));zdt42_status[5].received++;assert(!Reached(w));tick+=251;assert(Reached(w));
+ w[4]=5;mm=30;memcpy(w+8,&mm,4);assert(!ValidStep(w));assert(RobotPose_ConfigureAxis(5,3200,-10,50,360));assert(ValidStep(w)&&Issue(w)&&last_axis==5&&last_pulses==9600);
+ w[4]=6;mm=-1;memcpy(w+8,&mm,4);assert(!ValidStep(w));w[4]=4;assert(!ValidStep(w));
+ world_valid=false;w[3]=6;w[4]=0;mission.state=MISSION_TEST_GROUP;assert(!Issue(w)&&mission.fault==4);world_valid=true;
+ memset((void*)&dm4310,0,sizeof(dm4310));memset((void*)zdt42_status,0,sizeof(zdt42_status));memset((void*)zdt42_results,0,sizeof(zdt42_results));memset(robot_linear_axis,0,sizeof(robot_linear_axis));dm_moves=0;axis_moves=0;tick=0;
+ puts("PASS: world/mm mission validation, actual axis conversion, frozen targets, fresh-feedback/stable completion, zero invalidation and missing-basis cancellation");
  Gripper_Init();Mission_Init();assert(control(2)==-24);assert(control(1)==1);assert(mission.state==MISSION_ROUTE_PICK);
  Mission_OnRing(1,'R');assert(mission.rings==1);Mission_OnRing(1,'R');Mission_OnRing(0,'R');assert(mission.rings==1&&mission.duplicates==2);
  Mission_OnRing(2,'G');assert(mission.phase==1);finish_phase(1,'R');finish_phase(2,'G');finish_phase(3,'B');
@@ -52,7 +73,7 @@ int main(int argc,char**argv){
  assert(control(1)==1);Mission_OnRing(9,'B');Mission_OnRing(10,'G');finish_phase(1,'R');Mission_Update();aligned('R');assert(mission.fault==6);
  Mission_Init();uint8_t step[32]={0};step[3]=8;put(step+20,5000);group(1,1,step);assert(control(1)==1);Mission_OnRing(1,'R');Mission_OnRing(2,'R');finish_phase(1,'R');Mission_Update();assert(mission.waiting_confirmation);advance(100);assert(mission.waiting_confirmation&&mission.phase==1);assert(control(5)==1);Mission_Update();Mission_Update();assert(mission.phase==2);
  Mission_Stop(0);Mission_Update();Mission_Init();
- step[3]=2;float target=.25f,speed=.5f;memcpy(step+8,&target,4);memcpy(step+12,&speed,4);put(step+20,15000);group(0,2,step);
+ step[3]=2;float target=-2.25f,speed=.5f;memcpy(step+8,&target,4);memcpy(step+12,&speed,4);put(step+20,15000);group(0,2,step);
  dm4310.online=1;dm4310.state=1;dm4310.updated_ms=tick;dm4310.position_rad=target;dm4310.received=1;
  uint8_t test[32]={26,6,0,165,1,1};assert(Mission_Command(26,test)==1);assert(mission.step==1);Mission_Update();assert(dm_moves==1);advance(50);assert(mission.step==1&&dm_moves==1);dm4310.received++;dm4310.updated_ms=tick;advance(1);dm4310.updated_ms=tick;advance(260);Mission_Update();assert(mission.state==MISSION_DONE&&mission.completed_steps==1&&dm_moves==1);
  Mission_Init();uint8_t p[32]={27,0,0,0};put(p+24,1);assert(Mission_Command(27,p)==1);p[3]=255;assert(Mission_Command(27,p)==-21);
@@ -68,11 +89,16 @@ int main(int argc,char**argv){
  puts("PASS: actual SG90 driver with mission type5, time-based completion, no invented servo feedback, hold on completion/line resume/stop, no retired ID8 stop deadlock");
  Mission_Init();uint8_t old_dm[32]={0};old_dm[3]=2;memcpy(old_dm+8,&target,4);memcpy(old_dm+12,&speed,4);put(old_dm+20,5000);group(0,1,old_dm);group(1,1,wait_step);assert(mission.profile_mask==3);Mission_InvalidateGimbalGroups();assert(mission.profile_mask==2&&Mission_GroupHash(0)==0&&Mission_GroupHash(1)!=0);
  puts("PASS: zero-point change invalidates only groups containing gimbal coordinates");
- dm4310.position_rad=target;dm4310.velocity_rad_s=0;baseline=dm4310.received;dm4310.received++;stable=false;
- dm4310.motion_state=1;assert(!Reached(old_dm));tick+=300;assert(!Reached(old_dm));
- dm4310.motion_state=2;assert(!Reached(old_dm));tick+=251;assert(Reached(old_dm));
- dm4310.motion_state=5;assert(!Reached(old_dm)&&mission.fault==4);
- puts("PASS: gimbal step cannot complete before trajectory ends; TX/timing abort stops its group");
+ /* Newly added independent slots 5..12 must not depend on unrelated groups/devices. */
+ for(unsigned gi=4;gi<12;gi++){
+  Mission_Init();memset((void*)&dm4310,0,sizeof(dm4310));memset((void*)hiwonder_servo,0,sizeof(hiwonder_servo));memset((void*)zdt42_status,0,sizeof(zdt42_status));
+  uint8_t coord[32]={0};coord[3]=7;coord[4]=6;coord[6]=94;coord[7]=1;coord[5]=250;float goal=108;memcpy(coord+8,&goal,4);put(coord+20,5000);assert(RobotPose_ConfigureAxis(6,3200,8,100,0));group(gi,1,coord);
+  uint8_t query[32]={26,11};query[2]=(uint8_t)gi;assert(Mission_Command(26,query)==1&&Mission_QueriedGroup()==gi);assert(mission.profile_mask==(1U<<gi)&&Mission_GroupHash(gi));
+  zdt42_status[5].online=1;zdt42_status[5].motor_flags=0;zdt42_status[5].updated_ms=tick;zdt42_status[5].received=1;
+  uint8_t launch[32]={26,6};launch[2]=(uint8_t)gi;launch[3]=165;assert(Mission_Command(26,launch)==-23);zdt42_status[5].motor_flags=1;assert(Mission_Command(26,launch)==1);Mission_Update();assert(last_axis==6&&last_pulses==3200&&mission.group==gi);
+  zdt42_status[5].position_deg=360;zdt42_results[5]=ZDT42_RESULT_ACK;advance(1);assert(mission.state==MISSION_TEST_GROUP);zdt42_status[5].received++;advance(1);zdt42_status[5].updated_ms=tick;advance(260);Mission_Update();assert(mission.state==MISSION_DONE&&!robot_can.vision_enabled);
+ }
+ puts("PASS: new groups5..12 independent upload/query/hash/run/completion, unrelated offline devices ignored, unenabled required axis correctly refused");
  puts("PASS: four-ring full route, six phases, RGB inventory/held-first placement, duplicate/old rings, dry-run isolation, heartbeat loss, duplicate colors, manual confirmation, transactional upload, single-step and new-feedback completion");
 }
 

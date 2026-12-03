@@ -5,6 +5,7 @@
 #include "chassis.h"
 #include "zdt42_can.h"
 #include "dm4310.h"
+#include "robot_pose.h"
 #include "hiwonder_servo.h"
 #include "sg90_gripper.h"
 #include <string.h>
@@ -19,6 +20,7 @@ static bool issued,stable,ring_seen,confirmed;
 static uint8_t picked_color;
 static uint16_t last_ring;
 static uint32_t queried_group;
+static float issued_target; /* Frozen rad/degree goal for the currently issued coordinate step. */
 static uint32_t U32(const uint8_t*p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static float F32(const uint8_t*p){float v;memcpy(&v,p,4);return v;}
 static bool Color(uint32_t c){return c=='R'||c=='G'||c=='B';}
@@ -28,7 +30,7 @@ static void State(uint32_t state){mission.state=state;entered=HAL_GetTick();++mi
 static bool AxisReady(unsigned id){const volatile Zdt42Status*s=&zdt42_status[id-1];return s->online&&HAL_GetTick()-s->updated_ms<1200U&&(s->motor_flags&13U)==1U;}
 static bool ServoReady(unsigned id){if(id!=7U)return false;const volatile HiwonderServoStatus*s=&hiwonder_servo[id-7];uint32_t now=HAL_GetTick();return (s->valid&27U)==27U&&now-s->updated_ms[0]<1500U&&now-s->updated_ms[1]<1500U&&now-s->updated_ms[3]<1500U&&now-s->updated_ms[4]<1500U&&s->loaded==1U&&s->mode==0U;}
 static bool DmReady(void){return dm4310.online&&HAL_GetTick()-dm4310.updated_ms<500U&&dm4310.state==1U;}
-static bool StepReady(const uint8_t*p){return p[3]==1?AxisReady(p[4]):p[3]==2?DmReady():p[3]==3?ServoReady(p[4]):p[3]==5?Gripper_IsReady():true;}
+static bool StepReady(const uint8_t*p){return (p[3]==1||p[3]==7)?AxisReady(p[4]):(p[3]==2||p[3]==6)?DmReady():p[3]==3?ServoReady(p[4]):p[3]==5?Gripper_IsReady():true;}
 static void PauseVision(void){robot_can.vision_enabled=0;LineFollow_Pause();if(BlockVision_IsEnabled())BlockVision_SetEnabled(false);Chassis_Stop();}
 void Mission_Stop(uint32_t reason)
 {
@@ -58,7 +60,7 @@ static uint32_t Hash(void)
 }
 void Mission_InvalidateGimbalGroups(void)
 {
- for(unsigned g=0;g<MISSION_GROUPS;g++)for(unsigned i=0;i<groups[g].count;i++)if(groups[g].raw[i][3]==2U){groups[g].ready=false;break;}
+ for(unsigned g=0;g<MISSION_GROUPS;g++)for(unsigned i=0;i<groups[g].count;i++)if((groups[g].raw[i][3]==2U||groups[g].raw[i][3]==6U)){groups[g].ready=false;break;}
  mission.profile_mask=0;for(unsigned g=0;g<MISSION_GROUPS;g++)if(groups[g].ready)mission.profile_mask|=1U<<g;
  mission.profile_hash=Hash();
 }
@@ -67,7 +69,9 @@ static bool ValidStep(const uint8_t*p)
  uint8_t type=p[3],id=p[4];uint32_t ms=U32(p+16),timeout=U32(p+20);
  if(timeout<500U||timeout>120000U||ms>60000U||p[28]>1U)return false;
  if(type==1){uint16_t rpm=(uint16_t)((uint16_t)p[6]|((uint16_t)p[7]<<8));return (id==5||id==6)&&rpm>0&&rpm<=3000&&isfinite(F32(p+12))&&p[28]==0;}
- if(type==2)return isfinite(F32(p+8))&&fabsf(F32(p+8))<=12.5f&&isfinite(F32(p+12))&&F32(p+12)>0&&p[28]==0;
+ if(type==2)return isfinite(F32(p+8))&&Dm4310_PositionAllowed(F32(p+8))&&isfinite(F32(p+12))&&F32(p+12)>0&&p[28]==0;
+ if(type==6){float q;return id==0&&Dm4310_WorldToPosition(F32(p+8),&q)&&isfinite(F32(p+12))&&F32(p+12)>0&&p[28]==0;}
+ if(type==7){int32_t pulses;float degrees;uint16_t rpm=(uint16_t)((uint16_t)p[6]|((uint16_t)p[7]<<8));return rpm>0&&rpm<=3000&&RobotPose_AxisTarget(id,F32(p+8),&pulses,&degrees)&&p[28]==0;}
  if(type==3)return id==7&&isfinite(F32(p+8))&&F32(p+8)>=0&&F32(p+8)<=240&&ms<=30000U&&timeout>ms&&p[28]==0;
  if(type==5)return id==0&&U32(p+8)>=500U&&U32(p+8)<=2500U&&ms<=30000U&&timeout>ms&&p[28]==0;
  return ((type==4&&timeout>ms)||type==8)&&p[28]==0;
@@ -107,6 +111,8 @@ static bool Issue(const uint8_t*p)
  uint32_t type=p[3],id=p[4];issued_ms=HAL_GetTick();stable=false;
  if(type==1){baseline=zdt42_status[id-1].received;return Zdt42_Request(ZDT42_MOVE_ABSOLUTE,(uint8_t)id,(int32_t)((uint16_t)p[6]|((uint16_t)p[7]<<8)),(int32_t)U32(p+8),p[5]);}
  if(type==2){baseline=dm4310.received;return Dm4310_SetPosition(F32(p+8),F32(p+12));}
+ if(type==6){if(!Dm4310_WorldToPosition(F32(p+8),&issued_target)){Mission_Stop(4);return false;}baseline=dm4310.received;return Dm4310_SetPosition(issued_target,F32(p+12));}
+ if(type==7){int32_t pulses;if(!RobotPose_AxisTarget(id,F32(p+8),&pulses,&issued_target)){Mission_Stop(4);return false;}baseline=zdt42_status[id-1].received;return Zdt42_Request(ZDT42_MOVE_ABSOLUTE,(uint8_t)id,(int32_t)((uint16_t)p[6]|((uint16_t)p[7]<<8)),pulses,p[5]);}
  if(type==3){baseline=hiwonder_servo[id-7].received;return HiwonderServo_Request(HIWONDER_MOVE,id,(uint32_t)lroundf(F32(p+8)/0.24f),U32(p+16))==1;}
  if(type==5){baseline=gripper.completed;return Gripper_Command(1U,U32(p+8),U32(p+16))==1;}
  if(type==8){mission.waiting_confirmation=1;confirmed=false;}
@@ -120,8 +126,9 @@ static bool Reached(const uint8_t*p)
  if(type==8)return confirmed;
  bool arrived=false;
  if(type==1){const volatile Zdt42Status*s=&zdt42_status[id-1];if(zdt42_results[id-1]<0){Mission_Stop(4);return false;}arrived=s->received>baseline&&zdt42_results[id-1]==ZDT42_RESULT_ACK&&fabsf(s->position_deg-F32(p+12))<=0.5f&&abs(s->speed_rpm)<=1;}
- if(type==2&&(dm4310.motion_state==3U||dm4310.motion_state==5U)){Mission_Stop(4);return false;}
- if(type==2)arrived=dm4310.motion_state==2U&&dm4310.received>baseline&&fabsf(dm4310.position_rad-F32(p+8))<=0.02f&&fabsf(dm4310.velocity_rad_s)<0.08f;
+ if(type==7){const volatile Zdt42Status*s=&zdt42_status[id-1];if(zdt42_results[id-1]<0){Mission_Stop(4);return false;}arrived=s->received>baseline&&zdt42_results[id-1]==ZDT42_RESULT_ACK&&fabsf(s->position_deg-issued_target)<=0.5f&&abs(s->speed_rpm)<=1;}
+ if(type==6)arrived=dm4310.received>baseline&&fabsf(dm4310.position_rad-issued_target)<=0.02f&&fabsf(dm4310.velocity_rad_s)<0.08f;
+ if(type==2)arrived=dm4310.received>baseline&&fabsf(dm4310.position_rad-F32(p+8))<=0.02f&&fabsf(dm4310.velocity_rad_s)<0.08f;
  if(type==3){const volatile HiwonderServoStatus*s=&hiwonder_servo[id-7];if(s->result<0){Mission_Stop(4);return false;}bool new_position=s->received>baseline&&now-s->updated_ms[0]<=now-issued_ms;arrived=new_position&&(p[28]==1?now-issued_ms>=U32(p+16):fabsf((float)s->position*0.24f-F32(p+8))<=0.75f);}
  if(!arrived){stable=false;return false;}if(!stable){stable=true;stable_since=now;}return now-stable_since>=250U;
 }

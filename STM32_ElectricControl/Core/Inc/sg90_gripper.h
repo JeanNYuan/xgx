@@ -2,7 +2,7 @@
 #define SG90_GRIPPER_H
 #include <stdbool.h>
 #include <stdint.h>
-#define GRIPPER_CLOSE_US 1500U
+#define GRIPPER_CLOSE_US 1600U
 #define GRIPPER_OPEN_US 2500U
 typedef struct {
  uint32_t initialized,enabled,pulse_us,target_us,close_us,open_us;

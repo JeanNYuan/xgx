@@ -10,7 +10,8 @@ let deviceConfig=null,deviceConfigMs=0;
 let servoSnapshot=null,lastServoMs=0;
 let gripperSnapshot=null,lastGripperMs=0;
 let dmZeroSnapshot=null,lastDmZeroMs=0;
-let dmMotionSnapshot=null,lastDmMotionMs=0;
+let controlSnapshot=null,lastControlMs=0;
+let poseSnapshot=null,lastPoseMs=0;
 let pendingAcceleration=null,accelerationTimer=null;
 function cancelAcceleration(message){
  clearTimeout(accelerationTimer);accelerationTimer=null;pendingAcceleration=null;
@@ -25,7 +26,7 @@ function showAcceleration(){
  }
 }
 const pending=new Map(),canvas=$("chart");
-const labels={0:"握手",1:"龙门架使能",2:"龙门架失能",3:"相对定位",4:"绝对定位",5:"云台使能",6:"云台位置速度",7:"云台失能",8:"全部失能",9:"底盘速度",10:"底盘停车",11:"手动控制",12:"视觉循迹",13:"PID 参数",14:"物块对位",15:"退出物块",16:"横移校准",17:"云台使能 ID",18:"龙门架增量点动",19:"直行与缓启动",20:"舵机角度",21:"舵机使能",22:"舵机卸力",23:"舵机停止",24:"舵机读取",25:"舵机位置模式",26:"循迹/动作组控制",27:"动作组参数",28:"模拟视觉",29:"SG90夹爪",30:"云台设置当前位置为零点",31:"云台加速度"};
+const labels={0:"握手",1:"龙门架使能",2:"龙门架失能",3:"相对定位",4:"绝对定位",5:"云台使能",6:"云台位置速度",7:"云台失能",8:"全部失能",9:"底盘速度",10:"底盘停车",11:"手动控制",12:"视觉循迹",13:"PID 参数",14:"物块对位",15:"退出物块",16:"横移校准",17:"云台使能 ID",18:"龙门架增量点动",19:"直行与缓启动",20:"舵机角度",21:"舵机使能",22:"舵机卸力",23:"舵机停止",24:"舵机读取",25:"舵机位置模式",26:"循迹/动作组控制",27:"动作组参数",28:"模拟视觉",29:"SG90夹爪",30:"云台设置当前位置为零点",31:"云台加速度",32:"控制模式",33:"世界角度目标",34:"世界角度标定",35:"直线轴标定"};
 const results={"0":"空闲","1":"已发送","2":"电机 ACK","-1":"参数错误","-2":"无状态","-3":"未就绪","-4":"发送失败","-5":"应答超时","-6":"电机拒绝"};
 const stateLabels={0:"失能",1:"使能",8:"过压",9:"欠压",10:"过流",11:"MOS 过温",12:"电机过温",13:"通信丢失",14:"过载"};
 function text(id,value){$(id).textContent=value;}
@@ -47,14 +48,14 @@ function servoBlockReason(s){
  if(!servoFieldFresh(s,4,s?.modeAge))return "等待模式回读。";
  if(s.mode!==0)return "当前是电机模式：先点“设为位置模式”，等反馈更新。";
  if(!servoFieldFresh(s,3,s?.loadAge))return "等待力矩状态回读。";
- if(s.loaded!==1)return "当前卸力：先点“使能”，等待反馈变为使能，再小幅点动。";
+ if(s.loaded!==1)return "当前卸力：发送角度或点动时会先自动使能，确认新反馈后再运动。";
  return "已就绪：可以发送角度命令。首次用当前位置±5°测试。";
 }
 function refreshServoButtons(){
  const s=selectedServo(),available=servoPacketFresh()&&!snapshot?.latched&&!actionBusy;
  for(const id of ["servoRead","servoStop","servoUnload"])$(id).disabled=!available;
  for(const id of ["servoEnable","servoMode"])$(id).disabled=!available||!servoControlReady(s);
- const movable=available&&servoControlReady(s)&&servoFieldFresh(s,3,s?.loadAge)&&servoFieldFresh(s,4,s?.modeAge)&&s.loaded===1&&s.mode===0;
+ const movable=available&&servoControlReady(s)&&servoFieldFresh(s,3,s?.loadAge)&&servoFieldFresh(s,4,s?.modeAge)&&s.mode===0;
  for(const id of ["servoMove","servoMinus","servoPlus"])$(id).disabled=!movable;
  $("servoCopy").disabled=!servoPacketFresh()||!servoFieldFresh(s,0,s?.age);
  const reason=servoBlockReason(s);text("servoControlStatus",reason);
@@ -93,21 +94,23 @@ function refreshButtons(){
  $("emergency").disabled=!writer||locked;
  $("connect").disabled=!!port||connecting;$("disconnect").disabled=!port;
  window.XgxGripper?.render();
- window.XgxDmMotion?.render();
  window.XgxDmZero?.render();
+ if(window.XgxAutoEnable?.active()&&fresh()&&!snapshot?.latched){$("dmDisable").disabled=false;$("servoUnload").disabled=false;}
  window.XgxGroups?.render();
+ window.XgxControl?.render();
+ window.XgxCoordinates?.render();
 }
 function finishPending(seq,error){const item=pending.get(seq);if(!item)return;clearTimeout(item.timer);clearTimeout(item.retryTimer);pending.delete(seq);if(error)item.reject(error);else item.resolve();}
 function rejectPending(reason){for(const seq of [...pending.keys()])finishPending(seq,Error(reason));}
 async function send(action,args={}){
  if(!writer||((action!==8&&action!==0)&&!fresh()))throw Error("设备反馈未就绪，请检查固件和串口");
- const seq=sequence=(sequence+1)>>>0,bytes=(action<=25||action===29||action===30||action===31)?P.command(seq,action,args):P.frame(16,seq,args),serialWriter=writer;
+ const seq=sequence=(sequence+1)>>>0,bytes=(action<=25||action===29||action===30||action===32||action===33||action===34||action===35)?P.command(seq,action,args):P.frame(16,seq,args),serialWriter=writer;
  const ack=new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{
    const detail=serialRxBytes===0?"电脑未收到串口数据，请核对 USB-TTL 的 RXD→PB6":serialFrames===0?"收到串口字节，但未识别到有效协议帧，请查看最近接收和 CRC 错误":"请核对 MCU 应答及串口错误计数";
    finishPending(seq,Error(labels[action]+"应答超时："+detail));
   },ACK_TIMEOUT_MS);
-  pending.set(seq,{resolve,reject,timer,action,started:performance.now(),retries:0,retryTimer:null,quiet:action>=26&&action<=28});
+  pending.set(seq,{resolve,reject,timer,action,started:performance.now(),retries:0,retryTimer:null,quiet:(action>=26&&action<=28)||(action===32&&args.controlMode===3)});
  });
  // Attach error handling immediately even if a serial write itself fails.
  ack.catch(()=>{});
@@ -122,27 +125,35 @@ async function send(action,args={}){
   },ACK_RETRY_MS);
  }
  try{await serialWriter.write(bytes);retryLater();}catch(error){finishPending(seq,error);throw error;}
- if(action!==9&&(action<26||action===29||action===30||action===31))log("发送 "+labels[action]+" #"+seq);
+ if(action!==9&&!(action===32&&args.controlMode===3)&&(action<26||action===29||action===30||action===32||action===33||action===34||action===35))log("发送 "+labels[action]+" #"+seq);
  return ack;
 }
 async function act(action,args={}){
- const interrupt=[8,10,11].includes(action);
+ const interrupt=[7,8,10,11,22,23].includes(action);
+ if(interrupt)window.XgxAutoEnable?.cancel();
  if(interrupt)window.XgxGroups?.interrupt();
  else if(window.XgxGroups?.locked()){notify("动作组正在下发或执行，请先停止动作组",true);return false;}
+ const check=[6,20,33].includes(action)?(window.XgxAutoEnable?.ticket()??(()=>{})):(()=>{});
  const exclusive=!interrupt;
  if(exclusive&&actionBusy){notify("上一条机构命令正在等待应答，请稍候",true);return;}
  if(exclusive){actionBusy=true;refreshButtons();}
  try{
-  if([1,2,3,4,5,6,7,16,17,18,19,20,21,22,23,25,29,30].includes(action)){
+  if(action===6&&!P.dmPositionAllowed(args.position))throw Error("DM目标必须在−5～−1 rad；未发送使能或运动指令");
+  if(action===33){if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("坐标参数回读过期");P.worldToPosition(args.position,poseSnapshot);}
+  if([1,2,3,4,5,6,7,16,17,18,19,20,21,22,23,25,29,30,33,34].includes(action)){
    cancelDrive(true);
    await send(11); // Explicitly stop either vision controller before mechanisms.
+   check();
   }
   if([3,4,18].includes(action)){
    const axis=snapshot.motors[args.address-1];
    if(!axis?.online||axis.age>1200)throw Error("该轴状态过期或离线，请检查 CAN1");
    if(!(axis.flags&1)||(axis.flags&12))throw Error("该轴未使能或堵转：先使能并等待反馈");
   }
-  if(action===6&&(!snapshot.dm.online||snapshot.dm.state!==1))throw Error("DM4310 尚未反馈使能：先点使能并等待反馈");
+  if(action===6||action===33)await window.XgxAutoEnable?.prepare("dm",send,check);
+  if(action===20)await window.XgxAutoEnable?.prepare("servo",send,check);
+  check();
+  if((action===6||action===33)&&(!snapshot.dm.online||snapshot.dm.state!==1))throw Error("DM4310 尚未反馈使能，未发送目标");
   await send(action,args);
   notify(action===8?"已锁存全部失能，复位 F407 后恢复控制":labels[action]+"已由固件接受，执行结果请看电机反馈");
   return true;
@@ -152,7 +163,8 @@ async function act(action,args={}){
 }
 function received(frame){
  serialFrames++;text("serialFrames",serialFrames);
- if(frame.kind===38){try{dmMotionSnapshot=P.dmMotionTelemetry(frame.payload);lastDmMotionMs=performance.now();deviceStore.dmMotion(dmMotionSnapshot,lastDmMotionMs);window.XgxDmMotion?.receive();refreshButtons();}catch(e){log(e.message);}return;}
+ if(frame.kind===40){try{poseSnapshot=P.poseTelemetry(frame.payload);lastPoseMs=performance.now();window.XgxCoordinates?.receive();refreshButtons();}catch(e){log(e.message);}return;}
+ if(frame.kind===39){try{controlSnapshot=P.controlTelemetry(frame.payload);lastControlMs=performance.now();window.XgxControl?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===37){try{dmZeroSnapshot=P.dmZeroTelemetry(frame.payload);lastDmZeroMs=performance.now();window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===36){try{gripperSnapshot=P.gripperTelemetry(frame.payload);lastGripperMs=performance.now();deviceStore.gripper(gripperSnapshot,lastGripperMs);window.XgxGripper?.render();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===35){try{window.XgxGroups?.receive(frame.payload);}catch(e){log(e.message);}return;}
@@ -173,7 +185,8 @@ function received(frame){
   if(frame.payload[0]!==item.action){finishPending(frame.seq,Error("命令回执不匹配"));return;}
   text("ackLatency",Math.round(performance.now()-item.started)+" ms");
   if(result===1){finishPending(frame.seq);if(item.action!==9&&!item.quiet)log("固件接受 "+labels[item.action]);}
-  else if(item.action===31)finishPending(frame.seq,Error(({"-1":"加速度范围0.01～1000 rad/s²","-3":"全部失能已锁存","-14":"请等待零点回读结束","-15":"请等云台停稳后再设置加速度","-30":"请先停止动作组"})[result]??("云台加速度被拒绝："+result)));
+  else if([33,34,35].includes(item.action))finishPending(frame.seq,Error(({"-1":"目标越界或标定参数无效","-3":"全部失能已锁存","-4":"设备反馈过期","-12":"请先失能云台再修改角度基准","-13":"请等待电机停稳","-14":"设零正在等待确认","-30":"请先停止动作组"})[result]??("坐标命令被拒绝："+result)));
+  else if(item.action===32)finishPending(frame.seq,Error(({"-1":"模式/速度参数无效，或固件未更新","-3":"全部失能已锁存，请复位","-22":"当前没有视觉自动流程","-23":"底盘电机尚未就绪","-30":"请先返回手动并等待动作组停止"})[result]??("模式切换被拒绝："+result)));
   else if(item.action===30)finishPending(frame.seq,Error(({"-3":"全部失能已锁存","-4":"云台反馈过期或CAN发送失败","-12":"请先失能DM4310并等待失能反馈","-13":"云台尚未停稳","-14":"零点设置正在等待回读"})[result]??("零点指令被拒绝："+result)));
   else if(item.action===29)finishPending(frame.seq,Error(({"-1":"夹爪参数无效","-3":"全部失能已锁存","-10":"PWM控制器未就绪或故障"})[result]??("夹爪命令被拒绝："+result)));
   else if(item.action>=26)finishPending(frame.seq,Error(({"-1":"参数无效或固件版本过旧","-21":"当前动作组未完整下发","-22":"当前状态不接受此操作","-23":"所需电机离线、未使能或堵转","-24":"动作组运行参数不完整","-30":"动作组运行或停止中，请稍候"})[result]??("固件拒绝："+result)));
@@ -181,7 +194,7 @@ function received(frame){
  }else if(frame.kind===32){
   try{
    const next=P.telemetry(frame.payload);
-   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);window.XgxGroups?.reset();rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复600，请重新读取");records=[];deviceStore.clear();deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();dmMotionSnapshot=null;lastDmMotionMs=0;window.XgxDmMotion?.reset();log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
+   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);window.XgxGroups?.reset();rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复600，请重新读取");records=[];deviceStore.clear();deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
    snapshot=next;lastTelemetry=performance.now();deviceStore.telemetry(next,lastTelemetry);records.push({...next,hostTime:lastTelemetry});if(records.length>6000)records.shift();
    render();refreshButtons();
   }catch(error){notify(error.message,true);log(error.message);}
@@ -199,7 +212,7 @@ async function connect(){
   if(!("serial" in navigator))throw Error("请在桌面版 Chrome 或 Edge 中打开上位机");
   port=await navigator.serial.requestPort();await port.open({baudRate:115200,dataBits:8,stopBits:1,parity:"none",bufferSize:8192,flowControl:"none"});
   writer=port.writable.getWriter();reader=port.readable.getReader();
-  window.XgxGroups?.reset();snapshot=null;deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();dmMotionSnapshot=null;lastDmMotionMs=0;window.XgxDmMotion?.reset();records=[];deviceStore.clear();lastTelemetry=0;parser.buffer=new Uint8Array();closing=false;
+  window.XgxGroups?.reset();snapshot=null;deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();records=[];deviceStore.clear();lastTelemetry=0;parser.buffer=new Uint8Array();closing=false;
   serialRxBytes=0;serialFrames=0;crcErrors=0;ackRetries=0;
   for(const id of ["serialRxBytes","serialFrames","crcErrors","ackRetries"])text(id,0);
   text("rawRx","—");text("ackLatency","—");
@@ -214,9 +227,10 @@ async function connect(){
  finally{connecting=false;refreshButtons();}
 }
 async function disconnect(){
- if(closing)return;closing=true;
+ if(closing)return;closing=true;window.XgxAutoEnable?.cancel();
+ await window.XgxControl?.beforeDisconnect();
  await window.XgxGroups?.beforeDisconnect();
- cancelDrive(false);rejectPending("串口已断开");cancelAcceleration("串口已断开，重新连接后读取设备值");deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();dmMotionSnapshot=null;lastDmMotionMs=0;window.XgxDmMotion?.reset();
+ cancelDrive(false);rejectPending("串口已断开");cancelAcceleration("串口已断开，重新连接后读取设备值");deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();
  try{
   if(reader)await reader.cancel();
   if(readTask)await readTask;

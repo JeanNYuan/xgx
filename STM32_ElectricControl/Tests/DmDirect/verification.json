@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-03",
+  "recorded_utc": "2026-12-03T11:18:19.780412+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "control": "direct position and velocity limit; no F407 acceleration planner",
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "tests": {
+    "direct_driver": "passed: exact first/periodic/retarget/hold frames, validation, zero, disable, stale, latch and no replay",
+    "regressions": "Hiwonder, Mission, DefaultsZero, ControlModes, AutoEnable passed",
+    "actual_page_mock": "passed: existing mode/group/mechanism workflow after removing acceleration UI",
+    "EmberProbe": "actual loader passed, 56896 program bytes match HEX, original data/debug bytes preserved"
+  },
+  "hardware_operations": false,
+  "sha256": {
+    "Core/Inc/dm4310.h": "d24253944432416d41c7da6453e7b5cb2875732cf73b31a92a53b622689e4fa3",
+    "Core/Inc/robot_can.h": "79d0419b44c988170ffb47608f0eb295d87cde30c6aecdec52d71b78aee519dd",
+    "Core/Src/debug_uart.c": "ae020f86ed9b7c4060fc6320171851648da3a6653488f63597c43ca536f664dd",
+    "Core/Src/dm4310.c": "4d6381ea2162ebb0084f62ac7b95a06269785ad1169c43e79b1d06ba3acb665c",
+    "Core/Src/mission.c": "e23b1751a129a55f4cc91576ac149f85b876557a352f9beb2bf732ee7cd05641",
+    "Core/Src/robot_can.c": "fecc66908c74d9b319c72df978d0fc9c970b4ed1dac4da3c6c7ad0caa95f9a66",
+    "DebugHost/action-groups.js": "273c959a2a0cc98e29ba21966ef1b24d2c7566d4b5eb88fdd1aca1fc2cfa92b0",
+    "DebugHost/app.js": "3c015cbc0213fd245609c6c49de999de44c9b80f5b93c3944bb3f8cc2ff5ad4b",
+    "DebugHost/control-modes.js": "2f6d926f573a79ab2af728127c3ea7205a28fc73931f45c4bc0b9cb194cc6062",
+    "DebugHost/debug-defaults.js": "5a2a76baee9a7f3ec344d372719a8ef2e013db64fe694be8e1b3e97ac5416a5d",
+    "DebugHost/device-monitor.js": "c817cfb448415e1d784fe917207aca05e8429d6a615621f7d1a70c1384421c5b",
+    "DebugHost/index.html": "3f932969ff0d518d6b3b7a24da599cdf93c82d2514147b7c1168c7701180634d",
+    "DebugHost/protocol.js": "941c4de4263d80e50565588a6144237bb1bcd6fad5eb7863a2b2c0c2e4fa56c9",
+    "Docs/交接说明.md": "ed6b800907096519f8cba70fdb48b1657f6eb9d5676648e0b98be5a04374bc80",
+    "Docs/设备/DM4310直接位置速度控制.md": "c9033cdc7b93008bf1d9e040b97fab008744abe72badfda4ad32a51d7f5cd711",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "967b0222bccb517f97d43a0bbe53df4b8af9f26169f845730f8933397cb36300",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "30c2809483d83c6977d54dee40a8bccce84a1ef74943c1462bff905f43678b9d",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "9a1cef0b64a7b7786083fdeb11ed3ac8ede842ddd21b4d4c83a2d0ce63687796",
+    "MDK-ARM/xiaogongxun.uvprojx": "a2d34038f71f7d79c4e1c20bf8ef068597da9f824447392fe7348255b4474984",
+    "README.md": "e78227e79923f76ac66ced5a93733544410adc07f79fc033052289e67eb6fb9e",
+    "Tests/DefaultsZero/host-defaults-test.cjs": "c04db206f22c807a0c5637630f9ae8cf5e02a351e3e0be4d92df9a25d95362de",
+    "Tests/DefaultsZero/运行验证.ps1": "5f9d40bd8da14834c58d5d52f08ac1ac36c2134253d6c989a1802c7b07cf837f",
+    "Tests/DmDirect/driver-test.c": "8111616e8ba007a1021d253dea92a2cf9e854ca911f3bc67be29805343e63b8c",
+    "Tests/DmDirect/运行验证.ps1": "2bcfacb79aed80aeef5958000ba59fb0f8cafcd820fd828edf13e8d11e1d2748",
+    "Tests/Hiwonder/uart-test.c": "732f647fffea9eb7f8975cff97323acc73e87d4e430b6ecdad7ac7b10103e1a1",
+    "Tests/Mission/mission-test.c": "b75b811e3d85284412f92a52c0aad4d4824145a67ae660914d55a264c7fdaffa",
+    "Tests/UnifiedHost/browser-fixture.js": "d84e25950a99e3f8cd8fdc915a8f42c135b63b00275915f188012e5a78f2b0f6"
+  }
+}

@@ -1,0 +1,50 @@
+(function(){
+"use strict";
+let waiting=null,timer=null,heartbeatBusy=false;
+const names=["手动调试","仅循迹","视觉自动流程","动作组 / 任务","单独视觉对准"];
+const stages=["待命","等待视觉就绪","低速接近物块","物块对准","对准后等待","巡迹找红环","红环对准","红环已对准，保持停车"];
+const valid=()=>!!fresh()&&!!controlSnapshot&&performance.now()-lastControlMs<1200;
+function reset(){clearTimeout(timer);timer=null;waiting=null;heartbeatBusy=false;}
+function render(){
+ const live=valid(),s=controlSnapshot,locked=!!snapshot?.latched;
+ for(const [id,m]of [["controlManual",0],["controlLine",1],["controlAuto",2]]){
+  const b=document.getElementById(id);b.disabled=!live||locked||!!waiting||(m!==0&&(actionBusy||!!window.XgxGroups?.locked()));b.classList.toggle("active",live&&s.mode===m);
+ }
+ text("controlCurrent",live?(names[s.mode]??s.mode):"等待支持模式切换的新固件");
+ if(live)text("mode",locked?"已锁存失能":names[s.mode]??s.mode);
+ text("controlStage",live?(s.mode===2?stages[s.stage]+(s.wait?" · 剩余"+(s.wait/1000).toFixed(1)+"秒":""):s.mode===3?"动作组执行中；完成后保持停车":"自动流程已退出，不会计时恢复")+(s.reason===1?" · 上位机心跳超时，已退回手动":s.reason===2?" · 已由任务接管":s.reason===3?" · 物块视觉断流，已退回手动":s.reason===4?" · 循迹视觉断流，已退回手动":""):"上电默认手动；切换模式会先停车。");
+ if(live&&s.mode===2){
+  document.getElementById("agLinePause").disabled=locked||!!waiting;
+  for(const id of ["axisEnable","moveAxis","dmEnable","moveDm","servoEnable","servoMove","servoMinus","servoPlus","gripClose","gripOpen","gripApply","startVision","applyAccel","applyDmAccel"])document.getElementById(id).disabled=true;
+  for(const b of document.querySelectorAll('[data-drive]'))b.disabled=true;
+ }
+}
+async function select(mode){
+ if(!valid()||waiting)return;
+ if(mode!==0&&(actionBusy||window.XgxGroups?.locked())){notify("请先返回手动，等待动作组停止后再启动其他模式",true);return;}
+ let request=null;
+ try{
+  const speed=mode===0?120:mode===1?number("agLineSpeed"):number("controlApproach"),cruise=mode===2?number("controlCruise"):360;
+  if(mode!==0&&(speed<=0||cruise<=0))throw Error("运行速度必须大于0");
+  window.XgxAutoEnable?.cancel();window.XgxGroups?.interrupt();cancelDrive(false);
+  request={mode,revision:controlSnapshot.revision,accepted:false};waiting=request;refreshButtons();
+  await send(32,{controlMode:mode,controlSpeed:speed,controlCruise:cruise});
+  if(waiting!==request)return;request.accepted=true;
+  notify(mode===0?"停车和手动接管指令已接受，等待模式回读":mode===1?"仅循迹指令已接受，不进入物块/红环流程":"视觉自动流程已启动：等待视觉→接近物块→对准→等待→找红环");
+  receive();if(waiting)timer=setTimeout(()=>{waiting=null;notify("模式回读未确认，请检查连接和设备状态",true);refreshButtons();},2500);
+ }catch(e){if(request&&waiting!==request)return;reset();notify(e.message,true);refreshButtons();}
+}
+function receive(){
+ if(waiting?.accepted&&controlSnapshot.revision!==waiting.revision&&controlSnapshot.mode===waiting.mode){const m=waiting.mode;reset();notify("设备已确认："+names[m]+(m===0?"；不会自动恢复运动":""));}
+ render();
+}
+document.getElementById("controlManual").onclick=()=>select(0);
+document.getElementById("controlLine").onclick=()=>select(1);
+document.getElementById("controlAuto").onclick=()=>select(2);
+setInterval(async()=>{
+ if(!valid()||controlSnapshot.mode!==2||heartbeatBusy||pending.size)return;
+ heartbeatBusy=true;try{await send(32,{controlMode:3});}catch(e){log("自动流程心跳："+e.message);}finally{heartbeatBusy=false;}
+},500);
+window.XgxControl={render,receive,reset,async beforeDisconnect(){if(valid())try{await Promise.race([send(32,{controlMode:0}),new Promise(r=>setTimeout(r,350))]);}catch(e){log(e.message);}}};
+render();
+})();

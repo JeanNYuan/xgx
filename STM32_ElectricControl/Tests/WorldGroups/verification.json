@@ -1,0 +1,56 @@
+{
+  "recorded_utc": "2026-12-03T13:39:01.207324+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "steps": {
+    "6": "DM world theta degrees",
+    "7": "axis5 height z / axis6 radius r absolute mm"
+  },
+  "feature_bit": 2,
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "passed": [
+    "WorldGroups host wire/JSON/hash",
+    "Mission actual runner and actual robot_pose conversion",
+    "Polar actual DM driver",
+    "Hiwonder",
+    "DefaultsZero",
+    "DmDirect",
+    "ControlModes",
+    "AutoEnable including world step6",
+    "UnifiedHost actual page with mock serial, world/mm teach/upload/dryrun/run/legacy conversion",
+    "EmberProbe actual ELF parser, programBytes69112, HEX match/debug payload preservation"
+  ],
+  "hardware_operations": {
+    "connected": false,
+    "flashed": false,
+    "moved": false
+  },
+  "calibration": "axis coefficients not supplied; require user calibration before mm group steps; calibration stored in RAM",
+  "sha256": {
+    "Core/Src/mission.c": "2b5ec108a1ab495fa2d62e54be06e35d8e73e0ce65fec8b2ac0e6426abc54307",
+    "Core/Src/robot_pose.c": "fde9db0670eb34724841781aa29b21bdf7aecd17f656205d70be3ead0295ca56",
+    "Core/Inc/robot_pose.h": "cb1f5ed143d02991d7d79a0af49d07010d0a4cc3b6123ac5739c5975ef8f9c1a",
+    "Core/Src/debug_uart.c": "6bc03521a93d588bbebddef7c43bc3e8326a40819af2084464150af65bfdd19f",
+    "DebugHost/mission-protocol.js": "43e26006522c5b6a2ef55dd7243f8c34762f4fd360194e0aff37d3429b66dbd6",
+    "DebugHost/action-groups.js": "f319048b8c95badd8fd219a14716119cf9c8862ba6f68db6bb29a12d09e7b0a1",
+    "DebugHost/debug-defaults.js": "3b68168569d5e78f4fca0d4c138fc414af07bb84f11d3a6228bc4be503769b98",
+    "DebugHost/auto-enable.js": "366f1ed886ec122ae5a298d7d7730bf370874b819ba3527b3d7d8afc3ebaf4fe",
+    "DebugHost/index.html": "eed28adb9748edeecb6569680da79ef89e1e5442d427d547e1c9768b58ca2e52",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "c51dd641f19ea86d02f97ae987a5e9d40a23e0635aa8211f0832832796229538",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "5d706009097e7e89c4e83a3e7685ab9eafffc649877ef0bf8830c6f9207b66a5",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "ff88e72c726285bcbc2a36acdb667cfd2f0c96b49fcece261812fd318ba6885b"
+  }
+}

@@ -16,10 +16,10 @@ async function command(op,pulse){
   if(!ready())throw Error("夹爪PWM未就绪，请核对固件和锁存状态");
   const durationMs=number("gripDuration");
   const ok=await act(29,{gripOp:op,pulseUs:pulse??number("gripPulse"),durationMs});
-  if(ok){if(op===2)g("Pulse").value=1500;if(op===3)g("Pulse").value=2500;g("Slider").value=g("Pulse").value;log(op===2?"SG90夹紧目标1500μs":op===3?"SG90松开目标2500μs":op===4?"SG90脉冲关闭":op===5?"SG90停止渐变，保留PWM":"SG90目标脉宽已下发");}
+  if(ok){if(op===2)g("Pulse").value=1600;if(op===3)g("Pulse").value=2500;g("Slider").value=g("Pulse").value;log(op===2?"SG90夹紧目标1500μs":op===3?"SG90松开目标2500μs":op===4?"SG90脉冲关闭":op===5?"SG90停止渐变，保留PWM":"SG90目标脉宽已下发");}
  }catch(e){notify(e.message,true);}render();
 }
-g("Close").onclick=()=>command(2,1500);g("Open").onclick=()=>command(3,2500);g("Apply").onclick=()=>command(1);
+g("Close").onclick=()=>command(2,1600);g("Open").onclick=()=>command(3,2500);g("Apply").onclick=()=>command(1);
 g("Hold").onclick=()=>command(5,0);g("Off").onclick=()=>command(4,0);
 g("Slider").oninput=()=>{g("Pulse").value=g("Slider").value;};g("Pulse").onchange=()=>{g("Slider").value=g("Pulse").value;};
 window.XgxGripper={render,live};render();

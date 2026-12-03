@@ -7,10 +7,11 @@ function setup(drop=()=>false){
  const node=id=>{if(!nodes.has(id))nodes.set(id,{id,value:({driveSpeed:'80',turnSpeed:'0.3',plotMotor:'0',plotSignal:'speed'})[id]??'0',dataset:{},classList:{toggle(){},add(){},remove(){}},children:/^motor[1-6]$/.test(id)?Array.from({length:9},()=>({})):[],options:[{},{},{}],selectedOptions:[{text:'speed'}],checkValidity:()=>true,appendChild(n){this.children.push(n)},addEventListener(){},getContext:()=>new Proxy({},{get:()=>()=>{}}),clientWidth:400,clientHeight:300});return nodes.get(id)};
  function timer(fn,delay,interval=0){const id=++next;jobs.set(id,{fn,at:now+delay,interval});return id}
  const context=vm.createContext({DebugDefaults:require(path.join(host,"debug-defaults.js")),RobotProtocol:P,DeviceMonitor,deviceStore:new DeviceMonitor.Store(),renderDeviceCards(){},paintFeedback(){},document:{getElementById:node,querySelectorAll:()=>[],createElement:()=>node('new'+(++next)),addEventListener(){}},window:{addEventListener(){},devicePixelRatio:1},navigator:{serial:{}},performance:{now:()=>now},crypto:{getRandomValues:x=>(x[0]=1,x)},Uint8Array,Uint32Array,DataView,Map,Date,Number,Math,Error,Blob,URL,setTimeout:(f,d)=>timer(f,d),clearTimeout:id=>jobs.delete(id),setInterval:(f,d)=>timer(f,d,d),clearInterval:id=>jobs.delete(id)});
- vm.runInContext(fs.readFileSync(path.join(host,'app.js'),'utf8')+`\n globalThis.api={send,act,driveStart,cancelDrive,received,parser,init(w){writer=w;snapshot=P.telemetry(new Uint8Array(292));snapshot.firmware=1;lastTelemetry=performance.now()},keepAlive(){lastTelemetry=performance.now()},count(){return pending.size}}`,context);
+ vm.runInContext(fs.readFileSync(path.join(host,'app.js'),'utf8')+`\n globalThis.api={send,act,driveStart,cancelDrive,received,parser,init(w){writer=w;snapshot=P.telemetry(new Uint8Array(292));snapshot.firmware=1;lastTelemetry=performance.now()},keepAlive(){lastTelemetry=performance.now()},count(){return pending.size},stale(){lastTelemetry=-10000}}`,context);
+ vm.runInContext(fs.readFileSync(path.join(host,'auto-enable.js'),'utf8'),context);
  const api=context.api;
  api.init({async write(b){const bytes=Uint8Array.from(b),v=new DataView(bytes.buffer),seq=v.getUint32(4,true),action=bytes[10];writes.push({time:now,bytes,seq,action});if(!applied.has(seq))applied.set(seq,action);if(!drop(writes.at(-1),writes)){const payload=new Uint8Array(8);payload.set([action,1]);api.received({kind:17,seq,payload})}}});
- async function flush(){for(let i=0;i<12;i++)await Promise.resolve()}
+ async function flush(){for(let i=0;i<40;i++)await Promise.resolve()}
  async function advance(delta){const end=now+delta;for(;;){const due=[...jobs].filter(([,j])=>j.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;now=due[1].at;api.keepAlive();if(due[1].interval)due[1].at+=due[1].interval;else jobs.delete(due[0]);await due[1].fn();await flush()}now=end;api.keepAlive();await flush()}
  return {api,writes,applied,advance,flush,button:dir=>Object.assign(node(dir),{dataset:{drive:dir}}),nodes};
 }
@@ -38,7 +39,7 @@ function setup(drop=()=>false){
  s=setup();s.button('turnSpeed').value='20';await s.api.driveStart(s.button('ccw'));await s.flush();
  assert.equal(new DataView(s.writes.at(-1).bytes.buffer).getFloat32(38,true),20,'20 rad/s must be sent unchanged');s.api.cancelDrive();await s.flush();
  s=setup();s.button('driveSpeed').value='2000';await s.api.driveStart(s.button('forward'));await s.flush();assert.equal(new DataView(s.writes.at(-1).bytes.buffer).getFloat32(30,true),2000);s.api.cancelDrive();await s.flush();
- assert.equal(new DataView(P.command(1,6,{position:0,velocity:50}).buffer).getFloat32(26,true),50);
+ assert.equal(new DataView(P.command(1,6,{position:-2,velocity:50}).buffer).getFloat32(26,true),50);
  assert.throws(()=>P.command(1,9,{omega:1e300}),/32位/,'reject float32 overflow');
  assert.throws(()=>P.command(1,18,{rpm:3001}),/超出范围/,'Emm 3000 RPM is a protocol boundary');
  s=setup(w=>w.action===9);s.button('turnSpeed').value='50';await s.api.driveStart(s.button('ccw'));await s.flush();
@@ -54,11 +55,12 @@ function setup(drop=()=>false){
  s.nodes.get('servoPlus').onclick();await s.flush();assert.equal(s.writes.at(-1).bytes[11],7);assert.equal(new DataView(s.writes.at(-1).bytes.buffer).getUint32(18,true),521);
  const count=s.writes.filter(w=>w.action===20).length;await s.advance(600);assert.equal(s.writes.filter(w=>w.action===20).length,count,'servo movement must not repeat');
  s.api.parser.push(servoFrame(11830));assert.match(s.nodes.get('servoVoltageWarning').textContent,/11.83 V/,'show the actual out-of-spec feedback');assert.equal(s.nodes.get('servoEnable').disabled,false,'voltage warning is not a second host voltage cutoff');assert.equal(s.nodes.get('servoMove').disabled,false);assert.equal(s.nodes.get('servoUnload').disabled,false);
- s.api.parser.push(servoFrame(7400,0,0));assert.match(s.nodes.get('servoControlStatus').textContent,/当前卸力/);assert.equal(s.nodes.get('servoEnable').disabled,false);assert.equal(s.nodes.get('servoMove').disabled,true);
+ s.api.parser.push(servoFrame(7400,0,0));assert.match(s.nodes.get('servoControlStatus').textContent,/当前卸力/);assert.equal(s.nodes.get('servoEnable').disabled,false);assert.equal(s.nodes.get('servoMove').disabled,false,'unloaded positional servo can auto-enable before moving');
  s.api.parser.push(servoFrame(7400,1));assert(s.nodes.get('servoMove').disabled);assert.equal(s.nodes.get('servoMode').disabled,false);
  s.api.parser.push(servoFrame());await s.advance(1600);assert(s.nodes.get('servoMove').disabled&&s.nodes.get('servoCopy').disabled,'stale servo fields cannot be used');
  assert.throws(()=>P.command(1,20,{address:7,servoPosition:1001,durationMs:1000}),/舵机位置/);assert.throws(()=>P.command(1,20,{address:5,servoPosition:500,durationMs:1000}),/舵机ID/);
  assert.throws(()=>P.command(1,20,{address:8,servoPosition:500,durationMs:1000}),/舵机ID/);
  const grip=P.command(3,29,{gripOp:2,pulseUs:1500,durationMs:600});assert.equal(grip[10],29);assert.equal(grip[11],2);assert.equal(new DataView(grip.buffer).getUint32(18,true),1500);assert.equal(new DataView(grip.buffer).getUint32(22,true),600);
+ s=setup();s.api.stale();await s.api.act(8);assert(s.writes.some(w=>w.action===8),'emergency stop remains available with stale telemetry');
  console.log('PASS: ID7 servo parsing/jog/time, retired ID8 rejected, SG90 action29 wire fields; existing motion/ACK/acceleration/parser regression');
 })().catch(e=>{console.error(e);process.exitCode=1});

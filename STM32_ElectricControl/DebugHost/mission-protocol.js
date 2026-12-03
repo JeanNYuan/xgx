@@ -12,8 +12,8 @@ function control(op,{group=0,armed=false,hash=0,speed=80,single=false,index=0,se
 function groupHeader(group,count,seal=false){const p=raw(27);p[1]=integer(group,0,11,"动作组");p[3]=seal?255:0;new DataView(p.buffer).setUint32(24,integer(count,0,16,"步骤数"),true);return p;}
 function step(group,index,s,profile){
  const p=raw(27),v=new DataView(p.buffer);p[1]=integer(group,0,11,"动作组");p[2]=integer(index,0,15,"步骤");p[3]=integer(s.type,1,8,"步骤类型");
- if(![1,2,3,4,5,8].includes(s.type))throw Error("不支持的步骤类型");
- p[4]=s.type===1?integer(s.device,5,6,"轴地址"):s.type===3?integer(s.device,7,7,"7号转盘ID（原8号夹爪需改为SG90步骤）"):0;
+ if(![1,2,3,4,5,6,7,8].includes(s.type))throw Error("不支持的步骤类型");
+ p[4]=[1,7].includes(s.type)?integer(s.device,5,6,"轴地址"):s.type===3?integer(s.device,7,7,"7号转盘ID（原8号夹爪需改为SG90步骤）"):0;
  p[5]=integer(s.acc??100,0,255,"加速度档位");
  const ms=integer(s.duration??1000,0,[3,5].includes(s.type)?30000:60000,"动作时间"),timeout=integer(s.timeout??15000,500,120000,"超时");
  v.setUint32(16,ms,true);v.setUint32(20,timeout,true);
@@ -22,7 +22,9 @@ function step(group,index,s,profile){
   const pulses=integer(s.target,-2147483648,2147483647,"绝对脉冲"),ppr=profile.ppr[String(s.device)];
   if(!profile.pprConfirmed||!Number.isFinite(ppr)||ppr<=0)throw Error("请先确认5/6号驱动器的每转脉冲数");
   v.setInt32(8,pulses,true);v.setFloat32(12,finite(pulses*360/ppr,"预期角度"),true);v.setUint16(6,integer(s.speed,1,3000,"RPM"),true);
- }else if(s.type===2){if(s.needsZeroTeach)throw Error("云台零点已改变，请重新示教或修改本步目标位置");if(s.target===null||s.target===undefined||Math.abs(s.target)>12.5||s.speed<=0)throw Error("云台目标范围±12.5rad，速度须大于0");v.setFloat32(8,finite(s.target,"云台目标"),true);v.setFloat32(12,finite(s.speed,"云台速度"),true);}
+ }else if(s.type===2){if(s.needsZeroTeach)throw Error("云台零点已改变，请重新示教或修改本步目标位置");if(s.target===null||s.target===undefined||(s.target< -5||s.target> -1)||s.speed<=0)throw Error("云台目标范围−5～−1rad，速度须大于0");v.setFloat32(8,finite(s.target,"云台目标"),true);v.setFloat32(12,finite(s.speed,"云台速度"),true);}
+ else if(s.type===6){if(s.needsZeroTeach)throw Error("云台零点已改变，请重新示教世界角度");if(s.target===null||s.target===undefined||s.target<0||s.target>=360||s.speed<=0)throw Error("世界角度须为0～360°，速度大于0");v.setFloat32(8,finite(s.target,"世界角度"),true);v.setFloat32(12,finite(s.speed,"云台速度"),true);}
+ else if(s.type===7){if(s.target===null||s.target===undefined||(s.device===6&&s.target<0))throw Error("请输入有效毫米目标，半径须非负");v.setFloat32(8,finite(s.target,"毫米目标"),true);v.setUint16(6,integer(s.speed,1,3000,"RPM"),true);}
  else if(s.type===3){if(s.target===null||s.target===undefined||s.target<0||s.target>240)throw Error("舵机角度范围0～240°");v.setFloat32(8,finite(s.target,"舵机角度"),true);if(s.timedGrip)throw Error("7号转盘按反馈到位；夹爪请选择SG90 PWM步骤");}
  else if(s.type===5){v.setUint32(8,integer(s.target,500,2500,"SG90脉宽μs"),true);}
  return p;

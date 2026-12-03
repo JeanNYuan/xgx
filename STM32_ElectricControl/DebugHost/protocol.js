@@ -5,7 +5,7 @@ function frame(kind,seq,payload){const b=new Uint8Array(payload.length+12),v=new
 function command(seq,action,args={}){
  const p=new Uint8Array(32),v=new DataView(p.buffer);
  const a={address:args.address??5,rpm:args.rpm??350,acc:args.acc??250,pulses:args.pulses??0,position:args.position??0,velocity:args.velocity??0.5,vx:args.vx??0,vy:args.vy??0,omega:args.omega??0};
- if(!Number.isInteger(action)||action<0||(action>25&&action!==29&&action!==30&&action!==31))throw Error("未知命令");
+ if(!Number.isInteger(action)||action<0||(action>25&&action!==29&&action!==30&&action!==32&&action!==33&&action!==34&&action!==35))throw Error("未知命令");
  for(const x of Object.values(a))if(!Number.isFinite(x))throw Error("参数必须是有效数字");
  for(const x of [a.position,a.velocity,a.vx,a.vy,a.omega])if(!Number.isFinite(Math.fround(x)))throw Error("参数超出固件32位浮点数范围");
  for(const [x,min,max] of [[a.address,1,action===17?257:action>=20?8:6],[a.rpm,0,3000],[a.acc,0,255],[a.pulses,-2147483648,2147483647]])if(!Number.isInteger(x)||x<min||x>max)throw Error("整数参数超出范围");
@@ -18,9 +18,15 @@ function command(seq,action,args={}){
    v.setUint16(2,args.durationMs,true);v.setUint32(8,args.servoPosition,true);
   }
  }
- if(action===31){
-  if(!Number.isFinite(args.acceleration)||args.acceleration<.01||args.acceleration>1000)throw Error("云台加速度范围0.01～1000 rad/s²");
-  v.setFloat32(12,args.acceleration,true);
+ if(action===6&&(!dmPositionAllowed(a.position)||a.velocity<=0))throw Error("云台目标必须在−5～−1 rad，速度须大于0");
+ if(action===33&&(a.velocity<=0))throw Error("云台速度须大于0");
+ if(action===34&&(Math.abs(a.position)>12.5||![-1,1].includes(a.vx)))throw Error("世界角度标定无效");
+ if(action===35&&(![5,6].includes(a.address)||a.pulses<=0||!a.position||(a.address===6&&a.velocity<0)))throw Error("直线轴标定无效");
+ if(action===32){
+  if(![0,1,2,3].includes(args.controlMode))throw Error("控制模式无效");p[1]=args.controlMode;
+  const speed=args.controlSpeed??120,cruise=args.controlCruise??360;
+  if(!Number.isFinite(speed)||!Number.isFinite(cruise)||!Number.isFinite(Math.fround(speed))||!Number.isFinite(Math.fround(cruise))||speed<=0||cruise<=0)throw Error("速度必须为可表示的正数");
+  v.setFloat32(12,speed,true);v.setFloat32(16,cruise,true);
  }
  if(action===17){if(![1,257].includes(a.address))throw Error("使能 ID 仅支持 1 或 257");p[1]=a.address===1?1:2;}
  if(action===16){
@@ -44,7 +50,7 @@ class Parser{
   const merged=new Uint8Array(this.buffer.length+chunk.length);merged.set(this.buffer);merged.set(chunk,this.buffer.length);this.buffer=merged;
   while(this.buffer.length>=10){
    const b=this.buffer,v=new DataView(b.buffer,b.byteOffset,b.byteLength),size=v.getUint16(8,true);
-   if(b[0]!==165||b[1]!==90||b[2]!==1||!((b[3]===17&&size===8)||(b[3]===32&&size===292)||(b[3]===33&&(size===72||size===96))||(b[3]===34&&size===168)||(b[3]===35&&size===160)||(b[3]===36&&size===64)||(b[3]===37&&size===32)||(b[3]===38&&size===48))){this.buffer=b.slice(1);continue;}
+   if(b[0]!==165||b[1]!==90||b[2]!==1||!((b[3]===17&&size===8)||(b[3]===32&&size===292)||(b[3]===33&&(size===72||size===96))||(b[3]===34&&size===168)||(b[3]===35&&size===160)||(b[3]===36&&size===64)||(b[3]===37&&size===32)||(b[3]===39&&size===48)||(b[3]===40&&size===104))){this.buffer=b.slice(1);continue;}
    if(b.length<size+12)return;
    if(crc16(b.subarray(2,size+10))!==v.getUint16(size+10,true)){this.onError("CRC 错误");this.buffer=b.slice(1);continue;}
    const item={kind:b[3],seq:v.getUint32(4,true),payload:b.slice(10,size+10)};this.buffer=b.slice(size+12);this.onFrame(item);
@@ -76,9 +82,16 @@ function gripperTelemetry(payload){
 function dmZeroTelemetry(payload){
  if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5)};
 }
-function dmMotionTelemetry(payload){
- if(payload.length!==48)throw Error("云台规划状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=o=>v.getUint32(o,true),f=o=>v.getFloat32(o,true);if(u(0)!==1)throw Error("云台规划状态版本无效");return{time:u(4),revision:u(8),state:u(12),acceleration:f(16),position:f(20),velocity:f(24),goal:f(28),limit:f(32),remaining:f(36)};
+function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40)};}
+function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-5&&q<=-1;}
+function wrapDegrees(a){return ((a%360)+360)%360;}
+function motorToWorld(q,c={reference:-3.14,angle:180,direction:1}){return wrapDegrees(c.angle+(q-c.reference)*c.direction*180/Math.PI);}
+function worldToPosition(degrees,c={reference:-3.14,angle:180,direction:1}){
+ if(c.valid===false)throw Error("设零后世界角度基准失效，请重新标定");if(!Number.isFinite(degrees))throw Error("世界角度必须为有效数字");const delta=((degrees-c.angle)%360)*Math.PI/180;
+ for(let k=-4;k<=4;k++){const q=c.reference+c.direction*(delta+k*2*Math.PI);if(q>=-5-1e-6&&q<=-1+1e-6)return Math.max(-5,Math.min(-1,q));}
+ throw Error("该世界角度超出DM当前可达范围（−5～−1 rad）");
 }
-const api={dmMotionTelemetry,dmZeroTelemetry,crc16,frame,command,Parser,telemetry,servoTelemetry,gripperTelemetry};root.RobotProtocol=api;if(typeof module!=="undefined")module.exports=api;
+function poseTelemetry(p){if(p.length!==104)throw Error("圆柱坐标状态长度错误");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true),f=o=>v.getFloat32(o,true);if(u(0)!==1)throw Error("圆柱坐标状态版本错误");return{time:u(4),revision:u(8),flags:u(12),valid:!!(u(12)&256),reference:f(16),angle:f(20),direction:f(24),min:f(28),max:f(32),theta:f(36),radius:f(40),height:f(44),x:f(48),y:f(52),axes:[0,1].map(i=>{const o=56+24*i;return{calibrated:!!u(o),ppr:u(o+4),scale:f(o+8),value:f(o+12),degrees:f(o+16)};})};}
+const api={dmPositionAllowed,wrapDegrees,motorToWorld,worldToPosition,poseTelemetry,controlTelemetry,dmZeroTelemetry,crc16,frame,command,Parser,telemetry,servoTelemetry,gripperTelemetry};root.RobotProtocol=api;if(typeof module!=="undefined")module.exports=api;
 })(globalThis);
 

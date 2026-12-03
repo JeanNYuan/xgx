@@ -8,6 +8,8 @@ volatile Zdt42Status zdt42_status[ZDT42_MOTOR_COUNT];
 volatile Zdt42Result zdt42_results[ZDT42_MOTOR_COUNT];
 volatile Zdt42Bus zdt42_bus;
 volatile Dm4310Status dm4310;
+volatile DmWorldConfig dm_world={-3.14f,180.0f,1.0f,1U,1U};RobotLinearAxis robot_linear_axis[2];
+void RobotPose_Get(RobotPose*p){memset(p,0,sizeof(*p));}
 UART_HandleTypeDef huart1,huart2,huart3,huart4,huart5,huart6;
 volatile HiwonderServoStatus hiwonder_servo[HIWONDER_SERVO_COUNT];
 ChassisStrafeTrim chassis_strafe_trim[2];uint32_t chassis_trim_revision;float chassis_motion_config[6];
@@ -44,6 +46,5 @@ int main(void){
  robot_can.disable_latched=0;uint8_t grip[44]={0xA5,0x5A,1,0x10};Put32(grip+4,100);grip[8]=32;grip[10]=29;grip[11]=2;Put32(grip+18,800);Put32(grip+22,600);crc=Crc(grip+2,40);grip[42]=(uint8_t)crc;grip[43]=(uint8_t)(crc>>8);for(unsigned i=0;i<44;i++){*rxptr=grip[i];HAL_UART_RxCpltCallback(&uart);}DebugUart_Poll();assert(robot_can.request==ROBOT_GRIPPER&&robot_can.gripper_operation==2&&robot_can.gripper_pulse_us==800&&robot_can.gripper_duration_ms==600);execute();DebugUart_Poll();drain();
  gripper.initialized=gripper.enabled=1;gripper.pulse_us=gripper.target_us=800;gripper.close_us=800;gripper.open_us=2000;tick=800;DebugUart_Poll();drain();bool grip_packet=false;for(unsigned i=0;i<tx_count;i++)if(transmitted[i][3]==36){assert(sizes[i]==76&&U32(transmitted[i]+10)==1);grip_packet=true;}assert(grip_packet);
  command(101,30);DebugUart_Poll();assert(robot_can.request==ROBOT_DM_SET_ZERO);execute();DebugUart_Poll();drain();dm4310.zero_state=2;dm4310.zero_count=1;dm4310.zero_requests=1;tick=1300;DebugUart_Poll();drain();bool zero_packet=false;for(unsigned i=0;i<tx_count;i++)if(transmitted[i][3]==37){assert(sizes[i]==44&&U32(transmitted[i]+10)==1);zero_packet=true;}assert(zero_packet);
- command(102,31);DebugUart_Poll();assert(robot_can.request==ROBOT_DM_ACCELERATION);execute();DebugUart_Poll();drain();dm4310.acceleration_rad_s2=2;dm4310.motion_state=1;dm4310.command_velocity_rad_s=.4f;tick=1500;DebugUart_Poll();drain();bool motion_packet=false;for(unsigned i=0;i<tx_count;i++)if(transmitted[i][3]==38){assert(sizes[i]==60&&U32(transmitted[i]+10)==1);motion_packet=true;}assert(motion_packet);
  puts("PASS: servo command routing, versioned telemetry, UART5/legacy-second-link callback dispatch;  batched commands, ACK replay without re-execution, ACK queue reserve, missing TX interrupt recovery, disable command");return 0;
 }

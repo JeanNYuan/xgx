@@ -2,6 +2,8 @@
 #include "robot_can.h"
 #include "zdt42_can.h"
 #include "dm4310.h"
+#include "robot_pose.h"
+#include "control_mode.h"
 #include "usart.h"
 #include "chassis.h"
 #include "hiwonder_servo.h"
@@ -86,7 +88,7 @@ static bool Queue(uint8_t kind, uint32_t sequence, const uint8_t *payload, uint1
     /* Reserve two queue entries for command replies. Status may be skipped;
        an ACK must not be dropped behind periodic telemetry. */
     uint8_t free_slots = (uint8_t)((tx_tail + TX_SLOTS - tx_head - 1U) % TX_SLOTS);
-    if ((kind == 0x20U || kind == 0x21U || kind == 0x22U || kind == 0x23U || kind == 0x24U || kind == 0x25U || kind == 0x26U) && free_slots <= 2U)
+    if ((kind == 0x20U || kind == 0x21U || kind == 0x22U || kind == 0x23U || kind == 0x24U || kind == 0x25U || kind == 0x26U || kind == 0x27U || kind == 0x28U) && free_slots <= 2U)
     {
         ++debug_uart.telemetry_skipped;
         return false;
@@ -160,14 +162,20 @@ static void Command(void)
         return;
     }
 #if defined(ZDT42_VISION_TARGET)
-    if(action>=26U&&action<=28U){++debug_uart.valid_commands;++robot_can.commands;Ack(sequence,action,Mission_Command(action,p),true);return;}
+    if(action==ROBOT_CONTROL_MODE){++debug_uart.valid_commands;++robot_can.commands;Ack(sequence,action,ControlMode_Select(p[1],Float(p+12),Float(p+16)),true);return;}
+    if(action>=26U&&action<=28U){
+        if((action==27U&&!Mission_IsActive())||(action==26U&&(p[1]==0U||(!Mission_IsActive()&&(p[1]==1U||p[1]==2U||p[1]==3U||p[1]==6U||p[1]==7U||p[1]==10U)))))ControlMode_Release();
+        ++debug_uart.valid_commands;++robot_can.commands;int8_t result=Mission_Command(action,p);
+        if(result==1&&action==26U){if(p[1]==10U)ControlMode_Claim(CONTROL_LINE);else if(p[1]==1U||p[1]==2U||p[1]==3U||p[1]==6U||p[1]==7U)ControlMode_Claim(CONTROL_GROUP);}
+        Ack(sequence,action,result,true);return;
+    }
     if(Mission_IsActive()&&action!=0U&&action!=24U){
         if(action==10U||action==11U){Mission_Stop(0);Ack(sequence,action,1,true);}
         else Ack(sequence,action,-30,true);
         return;
     }
 #endif
-    if (action > ROBOT_SERVO_POSITION_MODE && action != ROBOT_GRIPPER && action != ROBOT_DM_SET_ZERO && action != ROBOT_DM_ACCELERATION)
+    if (action > ROBOT_SERVO_POSITION_MODE && action != ROBOT_GRIPPER && action != ROBOT_DM_SET_ZERO && action != ROBOT_DM_WORLD_POSITION && action != ROBOT_DM_WORLD_CONFIG && action != ROBOT_LINEAR_CONFIG)
     {
         Ack(sequence, action, -1, true);
         return;
@@ -180,7 +188,6 @@ static void Command(void)
     robot_can.servo_duration_ms = (uint16_t)p[2] | ((uint16_t)p[3] << 8);
     robot_can.position_pulses = (int32_t)U32(p + 8);
     robot_can.gimbal_rad = Float(p + 12);
-    robot_can.gimbal_acceleration_rad_s2 = Float(p + 12);
     robot_can.gimbal_speed_rad_s = Float(p + 16);
     robot_can.chassis_vx = Float(p + 20);
     robot_can.chassis_vy = Float(p + 24);
@@ -283,15 +290,6 @@ static void Telemetry(uint32_t now)
 #endif
     (void)Queue(0x20U, now, p, sizeof(p));
 }
-static void DmMotionTelemetry(uint32_t now)
-{
-    uint8_t p[48] = {0};
-    Put32(p, 1U); Put32(p+4, now); Put32(p+8, dm4310.motion_revision); Put32(p+12, dm4310.motion_state);
-    PutFloat(p+16, dm4310.acceleration_rad_s2);
-    PutFloat(p+20, dm4310.command_position_rad); PutFloat(p+24, dm4310.command_velocity_rad_s);
-    PutFloat(p+28, dm4310.goal_rad); PutFloat(p+32, dm4310.velocity_limit_rad_s); PutFloat(p+36, dm4310.remaining_s);
-    (void)Queue(0x26U, now, p, sizeof(p));
-}
 static void Configuration(uint32_t now)
 {
     uint8_t p[96] = {0};
@@ -308,6 +306,13 @@ static void Configuration(uint32_t now)
     uint8_t zero[32]={0};const uint32_t z[]={1U,now,dm4310.zero_state,dm4310.zero_count,dm4310.zero_requests,dm4310.zero_sent_ms,0U,0U};
     for(unsigned i=0;i<8;i++)Put32(zero+i*4U,z[i]);
     (void)Queue(0x25U,now,zero,sizeof(zero));
+    RobotPose pose;RobotPose_Get(&pose);uint8_t c[104]={0};
+    Put32(c,1U);Put32(c+4,now);Put32(c+8,dm_world.revision);Put32(c+12,pose.flags|(dm_world.valid?256U:0U));
+    PutFloat(c+16,dm_world.reference_rad);PutFloat(c+20,dm_world.reference_deg);PutFloat(c+24,dm_world.direction);
+    PutFloat(c+28,DM4310_MIN_RAD);PutFloat(c+32,DM4310_MAX_RAD);PutFloat(c+36,pose.theta_deg);
+    PutFloat(c+40,pose.radius_mm);PutFloat(c+44,pose.height_mm);PutFloat(c+48,pose.x_mm);PutFloat(c+52,pose.y_mm);
+    for(unsigned i=0;i<2;i++){unsigned o=56U+i*24U;const RobotLinearAxis*a=&robot_linear_axis[i];Put32(c+o,a->calibrated);Put32(c+o+4,a->pulses_per_rev);PutFloat(c+o+8,a->mm_per_rev);PutFloat(c+o+12,a->reference_mm);PutFloat(c+o+16,a->reference_deg);}
+    (void)Queue(0x28U,now,c,sizeof(c));
 }
 /* Extra versioned packet leaves the existing 292-byte telemetry unchanged. */
 static void ServoTelemetry(uint32_t now)
@@ -345,9 +350,13 @@ static void MissionTelemetry(uint32_t now)
  line_follow.received_frames,now-line_follow.last_frame_ms,block_vision.frames,now-block_vision.last_frame_ms,(uint32_t)(int32_t)block_vision.dx,(uint32_t)(int32_t)block_vision.dy,(uint32_t)(int32_t)block_vision.deg_x100,block_vision.aligned,block_vision.state,block_vision.color,block_vision.vision_phase,block_vision.grab_events,mission.group_count,mission.waiting_confirmation};
  for(unsigned i=0;i<32;i++)Put32(p+8+4*i,values[i]);
  PutFloat(p+136,mission.line_speed);Put32(p+140,mission.completed_steps);
- Put32(p+144,3U);Put32(p+148,Mission_QueriedGroup());Put32(p+152,Mission_GroupHash(Mission_QueriedGroup()));
+ Put32(p+144,7U);Put32(p+148,Mission_QueriedGroup());Put32(p+152,Mission_GroupHash(Mission_QueriedGroup()));
  Put32(p+156,middle_watch_debug);   /* 上电第二块握手/放行状态，见 main.c 注释 */
  (void)Queue(0x23,now,p,sizeof(p));
+ uint8_t c[48]={0};Put32(c,1U);Put32(c+4,now);Put32(c+8,control_mode.mode);Put32(c+12,control_mode.stage);
+ Put32(c+16,control_mode.revision);Put32(c+20,control_mode.reason);PutFloat(c+24,control_mode.approach_speed);PutFloat(c+28,control_mode.cruise_speed);
+ Put32(c+32,control_mode.wait_ms);Put32(c+36,line_follow.received_frames);Put32(c+40,block_vision.frames);Put32(c+44,1U);
+ (void)Queue(0x27U,now,c,sizeof(c));
 }
 #endif
 void DebugUart_Init(UART_HandleTypeDef *uart)
@@ -475,7 +484,6 @@ void DebugUart_Poll(void)
     if (now - last_telemetry >= 100U)
     {
         last_telemetry = now;
-        DmMotionTelemetry(now);
         Telemetry(now);
     }
     if (!tx_busy && tx_tail != tx_head)

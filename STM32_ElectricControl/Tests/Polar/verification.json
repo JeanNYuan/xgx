@@ -1,0 +1,71 @@
+{
+  "recorded_utc": "2026-12-03T13:23:57.166611+00:00",
+  "project": "D:\\.User\\.User\\.专业\\.工创赛\\小工训\\xgx(8)\\xgx\\STM32_ElectricControl",
+  "firmware": "MDK-ARM/robot_mission/xiaogongxun_mission.elf",
+  "builds": {
+    "ROBOT_MISSION": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ROBOT_CAN": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "ZDT42_VISION": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "passed": [
+    "Polar native actual driver and geometry",
+    "401 motor/world roundtrips",
+    "Hiwonder",
+    "Mission",
+    "DefaultsZero",
+    "DmDirect",
+    "ControlModes",
+    "AutoEnable",
+    "UnifiedHost Edge actual page with simulated serial",
+    "EmberProbe 0.9.5 actual ELF parser, HEX match and original debug payload preservation"
+  ],
+  "raw_dm_target_limits_rad": [
+    -5,
+    -1
+  ],
+  "reference": {
+    "motor_rad": -3.14,
+    "world_deg": 180,
+    "increasing_motor": "CCW",
+    "radius_axis": 6,
+    "height_axis": 5
+  },
+  "linear_calibration": "not supplied; RAM calibration UI available",
+  "vision": "USART2 read-only $POSE?; inverse target calculation API does not execute movement",
+  "hardware_operations": {
+    "connected": false,
+    "flashed": false,
+    "moved": false
+  },
+  "sha256": {
+    "Core/Inc/dm4310.h": "aa6788b6a33d78b6271d52fbaccedc3439f107b808cf25f837699c4906dc3e89",
+    "Core/Src/dm4310.c": "bda05bf77ddd4a879728619fb8c67f2c64c290cfa20c41ed42a137b9c2ad2eb8",
+    "Core/Inc/robot_pose.h": "b9275f391f0d4ebee4197b082fdff161c0b6ae58f077927c407f3258a153f607",
+    "Core/Src/robot_pose.c": "5e98d2fae3feefd241dc321f4e869db9222d3c602afd644f5526ec4627d9015d",
+    "Core/Src/mission.c": "00a5b993d76384e54e270d37e076b68cab390cc7faff85982b293cb46a6ca189",
+    "Core/Inc/robot_can.h": "26e8dedda9bef3f8482ba4e1a78cbd06f6589ddf9b0880b2e277754bc0df5ba8",
+    "Core/Src/robot_can.c": "aaa5188d4d8cfd2b325f965c4d3206962d773f8fec02f3024308713fa1c9559e",
+    "Core/Src/debug_uart.c": "9c1ef5262b0e657e520d91864d7d24453d34341cbe8cec1c1462a8f1cb26d689",
+    "Core/Src/block_vision.c": "e99c6c5fb3db273cbc6fe1e454ea48f4170d73930fd40ca6cfb069ca0a528e47",
+    "MDK-ARM/xiaogongxun.uvprojx": "41a5da1017644644c5c5db58fc9c71540a23876947e0d01ecb7a56bf1e2dfcb2",
+    "DebugHost/coordinates.js": "ba42ed89ffad3b25d48aa96a53bc19bdb74800ea308b4e81bc8a3d815edb08d9",
+    "DebugHost/protocol.js": "95cc5d4060bd3d3fe7f07641b5ee4c9b25ef202ed0fe9b9f36015fb12619cfeb",
+    "DebugHost/mission-protocol.js": "66fc207251a2a804fd1cecfa989ea422f7eee2c71ad9d6c31568c384251c6611",
+    "DebugHost/action-groups.js": "634f6083942c4f6fa1c7a339d46dbbf64e7df174e4a61adb71217a6db1a8ce36",
+    "DebugHost/app.js": "beb67dce2cac6caecb926db1319198eab4dc2c8432774d1fd43f1d2d2e2de439",
+    "DebugHost/index.html": "ded12fb8e45288e46717e2244254e59cf0bd8f57d916686c4918fc268e10a0f0",
+    "DebugHost/style.css": "48bda55385ea6665cf7d3dadc9d69d4c6757b3d95e5d289f44a0fd44431e8455",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.elf": "7ac59c603ecad6828ff6ee15d18f058bc8f219286f2d43f11a192b0324ec01e6",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.axf": "bc770a8a812ddf346584cf0f027a9e1a53549ab045d73b65da8a61cb2a4944d0",
+    "MDK-ARM/robot_mission/xiaogongxun_mission.hex": "7d2c80888c2f000ba047f1b9ec06d00b554dafeae65beaa1baecdb9455bf203b"
+  }
+}

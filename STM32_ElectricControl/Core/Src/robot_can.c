@@ -2,29 +2,34 @@
 #include "can.h"
 #include "chassis.h"
 #include "dm4310.h"
+#include "robot_pose.h"
 #include "hiwonder_servo.h"
 #include "sg90_gripper.h"
 #include "zdt42_can.h"
 #include <math.h>
+#include <stdlib.h>
 #if defined(ZDT42_VISION_TARGET)
 #include "line_follow.h"
 #include "block_vision.h"
 #include "mission.h"
+#include "control_mode.h"
 #endif
 
 volatile RobotCanCommand robot_can = {
     .address = 5U, .speed_rpm = 350U, .acceleration = 250U, .position_pulses = 8000,
-    .gimbal_rad = -2.0f, .gimbal_speed_rad_s = 10.0f, .gimbal_acceleration_rad_s2 = 2.0f,
+    .gimbal_rad = -2.0f, .gimbal_speed_rad_s = 10.0f,
     .servo_position = 583U, .servo_duration_ms = 10U,
-    .gripper_operation = 2U, .gripper_pulse_us = 1500U, .gripper_duration_ms = 20U
+    .gripper_operation = 2U, .gripper_pulse_us = 1600U, .gripper_duration_ms = 20U
 };
 static bool latched;
 static bool manual_chassis;
 static uint32_t last_chassis_ms;
+void RobotCan_ReleaseManualChassis(void){manual_chassis=false;}
 
 static void TakeManualControl(void)
 {
 #if defined(ZDT42_VISION_TARGET)
+    ControlMode_Release();
     if (BlockVision_IsEnabled())
     {
         BlockVision_SetEnabled(false);
@@ -41,11 +46,7 @@ void RobotCan_Init(void)
 {
     (void)Dm4310_Init(&hcan2);
 #if defined(ZDT42_VISION_TARGET)
-#if BLOCK_ONLY_TEST
-    robot_can.vision_enabled = 0U;   /* 测试模式：上电不进循线，让出底盘给物块 */
-#else
-    robot_can.vision_enabled = 1U;   /* 上电自动巡线；Mission 接管时会置 0 */
-#endif
+    robot_can.vision_enabled = 0U; /* Explicit mode entry; boot stays manual. */
 #endif
 }
 
@@ -53,6 +54,7 @@ void RobotCan_LatchDisable(void)
 {
 #if defined(ZDT42_VISION_TARGET)
     if(Mission_IsActive()) Mission_Stop(1);
+    ControlMode_Release();
 #endif
     latched = true;
     robot_can.disable_latched = 1U;
@@ -87,9 +89,9 @@ void RobotCan_Poll(void)
             /* Manual mechanisms must not compete with either vision controller.
                The host sends MANUAL first; direct debugger requests also work. */
             if ((request >= ROBOT_ZDT_ENABLE && request <= ROBOT_DM_DISABLE) ||
-                request == ROBOT_MANUAL_MODE || request == ROBOT_GANTRY_INCREMENT ||
+                request == ROBOT_MANUAL_MODE || request == ROBOT_CHASSIS_STOP || request == ROBOT_GANTRY_INCREMENT ||
                 (request >= ROBOT_SERVO_MOVE && request <= ROBOT_SERVO_STOP) ||
-                request == ROBOT_SERVO_POSITION_MODE || request == ROBOT_GRIPPER || request == ROBOT_DM_SET_ZERO ||
+                request == ROBOT_SERVO_POSITION_MODE || request == ROBOT_GRIPPER || request == ROBOT_DM_SET_ZERO || request == ROBOT_DM_WORLD_POSITION || request == ROBOT_DM_WORLD_CONFIG ||
                 (request == ROBOT_CHASSIS_VELOCITY && robot_can.vision_enabled))
                 TakeManualControl();
             switch (request)
@@ -144,9 +146,6 @@ void RobotCan_Poll(void)
                         address, robot_can.servo_position, robot_can.servo_duration_ms);
                     Dm4310_Poll();
                     return;
-                case ROBOT_DM_ACCELERATION:
-                    robot_can.accepted = Dm4310_SetAcceleration(robot_can.gimbal_acceleration_rad_s2);
-                    Dm4310_Poll(); return;
                 case ROBOT_DM_SET_ZERO:
                     robot_can.accepted=Dm4310_SetZero();
 #if defined(ZDT42_VISION_TARGET)
@@ -154,6 +153,13 @@ void RobotCan_Poll(void)
 #endif
                     Dm4310_Poll();return;
                 case ROBOT_DM_ENABLE: accepted = Dm4310_Enable(); break;
+                case ROBOT_DM_WORLD_CONFIG:
+                    robot_can.accepted=Dm4310_SetWorldConfig(robot_can.gimbal_rad,robot_can.gimbal_speed_rad_s,robot_can.chassis_vx);Dm4310_Poll();return;
+                case ROBOT_LINEAR_CONFIG:
+                    if(address==5U||address==6U){const volatile Zdt42Status*s=&zdt42_status[address-1U];if(s->online&&HAL_GetTick()-s->updated_ms<1200U&&abs(s->speed_rpm)<=1&&robot_can.position_pulses>0)accepted=RobotPose_ConfigureAxis(address,(uint32_t)robot_can.position_pulses,robot_can.gimbal_rad,robot_can.gimbal_speed_rad_s,robot_can.chassis_vx);}
+                    break;
+                case ROBOT_DM_WORLD_POSITION:
+                    accepted=Dm4310_SetWorldPosition(robot_can.gimbal_rad,robot_can.gimbal_speed_rad_s);break;
                 case ROBOT_DM_POSITION:
                     accepted = Dm4310_SetPosition(robot_can.gimbal_rad, robot_can.gimbal_speed_rad_s);
                     break;
@@ -207,6 +213,7 @@ void RobotCan_Poll(void)
 #if defined(ZDT42_VISION_TARGET) && !BLOCK_ONLY_TEST
                     TakeManualControl(); /* Stop block alignment/axis before line following. */
                     LineFollow_Start();
+                    ControlMode_Claim(CONTROL_LINE);
                     robot_can.vision_enabled = 1U;
                     accepted = true;
 #else
@@ -226,6 +233,7 @@ void RobotCan_Poll(void)
                     manual_chassis = false;
                     Chassis_Stop();
                     BlockVision_SetEnabled(true);
+                    ControlMode_Claim(CONTROL_ALIGN);
                     accepted = true;
 #endif
                     break;
@@ -235,6 +243,7 @@ void RobotCan_Poll(void)
                     /* 测试模式：不回巡线，重新武装一次低速接近 */
                     BlockVision_SetEnabled(false);
                     BlockVision_SetEnabled(true);
+                    ControlMode_Claim(CONTROL_ALIGN);
 #else
                     BlockVision_SetEnabled(false);
                     LineFollow_Start();              /* 回巡线 */

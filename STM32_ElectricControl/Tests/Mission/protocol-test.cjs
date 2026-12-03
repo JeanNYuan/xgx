@@ -4,7 +4,7 @@ const profile=M.defaults();profile.pprConfirmed=true;
 const base={type:4,device:0,target:null,speed:30,acc:100,duration:100,timeout:15000};
 profile.groups.forEach(g=>{g.reviewed=true;g.steps=[{...base}];});
 profile.groups[0].steps=[{...base,type:1,device:5,target:1600}];
-profile.groups[1].steps=[{...base,type:2,target:.25,speed:.5}];
+profile.groups[1].steps=[{...base,type:2,target:-2.25,speed:.5}];
 profile.groups[2].steps=[{...base,type:3,device:7,target:30,duration:1000}];
 profile.groups[3].steps=[{...base,type:5,device:0,target:800,duration:1000},{...base,type:8}];
 assert.equal(new DataView(M.step(0,0,profile.groups[0].steps[0],profile).buffer).getFloat32(12,true),180);

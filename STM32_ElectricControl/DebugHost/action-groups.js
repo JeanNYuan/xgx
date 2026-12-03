@@ -8,7 +8,7 @@ let state=null,stateAt=0,busy=false,launching=false,generation=0,lastBeat=0,quer
 function defaults(){return M.defaults();}
 function structural(p){
  if(p?.version!==1||!Array.isArray(p.groups)||p.groups.length!==12||!p.ppr)throw Error("动作文件结构无效");
- for(const group of p.groups){if(typeof group.name!=="string"||!Array.isArray(group.steps)||group.steps.length>16)throw Error("动作组格式无效");for(const s of group.steps)if(!s||![1,2,3,4,5,8].includes(s.type))throw Error("步骤类型无效");}
+ for(const group of p.groups){if(typeof group.name!=="string"||!Array.isArray(group.steps)||group.steps.length>16)throw Error("动作组格式无效");for(const s of group.steps)if(!s||![1,2,3,4,5,6,7,8].includes(s.type))throw Error("步骤类型无效");}
  return M.normalizeGroups(p);
 }
 let profile=defaults();
@@ -31,7 +31,7 @@ const matched=()=>supported()&&state.queriedGroup===index()&&!!(state.profileMas
 function save(){try{localStorage.setItem(KEY,JSON.stringify(profile));g("Storage").textContent="已保存到本机浏览器；可导出JSON备份。";}catch(e){g("Storage").textContent="保存失败："+e.message;}}
 function changed(){save();render();}
 function el(tag,content,cls){const e=document.createElement(tag);if(content!==undefined)e.textContent=content;if(cls)e.className=cls;return e;}
-function cancel(){generation++;launching=false;}
+function cancel(){window.XgxAutoEnable?.cancel();generation++;launching=false;}
 function reset(){cancel();state=null;stateAt=0;lastEvent="";render();}
 function receive(payload){
  state=M.telemetry(payload);stateAt=performance.now();
@@ -53,22 +53,33 @@ async function command(action,args,check=()=>{}){
 }
 function requireBoard(){if(!supported())throw Error("动作组与独立循迹需要本次更新的ROBOT_MISSION固件");if(snapshot.latched)throw Error("全部失能已锁存，请复位F407");}
 async function upload(check){
- requireBoard();if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=group().steps.map((s,i)=>M.step(gi,i,s,profile)),wanted=M.groupHash(profile,gi);
+ requireBoard();requireCoordinates();if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=group().steps.map((s,i)=>M.step(gi,i,s,profile)),wanted=M.groupHash(profile,gi);
  if(!steps.length)throw Error("请先给当前组添加步骤");
  g("Progress").textContent="正在下发“"+group().name+"”…";
  await command(27,M.groupHeader(gi,steps.length),check);for(const raw of steps)await command(27,raw,check);await command(27,M.groupHeader(gi,steps.length,true),check);
  const start=performance.now();while(performance.now()-start<1500){check();if(live()&&state.queriedGroup===gi&&(state.profileMask&(1<<gi))&&state.groupHash===wanted){log("“"+group().name+"”已核对设备回读");return;}await new Promise(r=>setTimeout(r,25));}
  throw Error("命令已接受，但未核对此组回读，请重新下发");
 }
+function requireCoordinates(){
+ if(!group().steps.some(s=>[6,7].includes(s.type)))return;
+ if(!(state.features&4))throw Error("请烧录支持世界坐标动作组的新固件");
+ if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("等待新坐标参数回读");
+ for(const s of group().steps){
+  if(s.type===6)P.worldToPosition(s.target,poseSnapshot);
+  if(s.type===7){const a=poseSnapshot.axes[s.device-5];if(!a?.calibrated)throw Error(s.device+"号轴尚未标定毫米坐标，请先到云台页标定");
+   const pulses=(a.degrees/360+(s.target-a.value)/a.scale)*a.ppr;if(!Number.isFinite(pulses)||pulses< -2147483648||pulses>2147483647)throw Error("毫米目标超出可表示的脉冲范围");}
+ }
+}
 function run(physical,single=null){return job(async check=>{
  requireBoard();await upload(check);
+ if(physical){const steps=single===null?group().steps:[group().steps[single]];await window.XgxAutoEnable?.group(steps,(action,args)=>command(action,args,check),check);check();}
  expectedRun=state.runId;launching=true;lastBeat=performance.now();
  await command(26,M.control(physical?6:7,{group:index(),armed:physical,single:single!==null,index:single??0}),check);
  notify(physical?"当前动作组已启动，循迹已暂停；完成后手动继续循迹":"正在预演当前组，机构不动作，循迹保持暂停");
  });}
 function startLine(){return job(async check=>{
  requireBoard();const speed=number("agLineSpeed");if(speed<=0)throw Error("循迹速度必须大于0");profile.speed=speed;save();cancelDrive(false);
- await command(26,M.control(10,{speed}),check);notify("已启动循迹；当前不处理色环和完整取放流程");log("开始循迹："+speed+" mm/s");
+ await command(26,M.control(10,{speed}),check);notify("已启动循迹；不进入自动接近和找环流程");log("开始循迹："+speed+" mm/s");
  });}
 async function stop(){
  cancel();cancelDrive(false);
@@ -81,23 +92,26 @@ async function beforeDisconnect(){
 }
 function render(){
  const blocked=locked(),ready=supported()&&!snapshot?.latched;
- g("DmMotion").textContent=dmMotionSnapshot&&performance.now()-lastDmMotionMs<1200?"云台各步骤共用设备加速度 "+dmMotionSnapshot.acceleration+" rad/s²（在云台页调整）；速度是上限，超时需覆盖加减速及实际到位时间。":"云台规划参数尚无新回读，请更新固件并运行。";
  g("LineStart").disabled=!ready||blocked||actionBusy||!!snapshot?.vision;
  g("LinePause").disabled=!writer||!(snapshot?.vision||active()||launching);
  g("LineStatus").textContent=!fresh()?"等待设备反馈":snapshot.vision?"循迹运行中":active()?"动作组执行中，循迹暂停":"已暂停 / 手动调试";
- g("GlobalStatus").textContent=active()?(state.state===9?"动作组"+(state.group+1)+" · 第"+Math.min(state.step+1,state.groupCount)+"步":"请先停止此前的完整任务"):"循迹与动作组分开调试，色环流程暂不启用";
+ g("GlobalStatus").textContent=active()?(state.state===9?"动作组"+(state.group+1)+" · 第"+Math.min(state.step+1,state.groupCount)+"步":"请先停止此前的完整任务"):(controlSnapshot?.mode===2?"视觉自动流程运行中；调机构前先返回手动":"手动示教 / 单独循迹 / 动作组，可独立调试");
  for(const id of ["Apply","Dry","Run"])g(id).disabled=!ready||blocked||actionBusy||!group()?.steps.length;
  g("Stop").disabled=!writer||!(blocked||snapshot?.vision);
  g("ConfirmStep").hidden=!live()||!state.waitingConfirm;
  g("ConfirmStep").disabled=!live()||!state.waitingConfirm||busy;
  const reason=!fresh()?"连接设备后可下发当前组":!supported()?"请烧录本次更新的ROBOT_MISSION；单机构控制仍可使用":matched()?"当前组已与设备RAM核对一致":"当前组尚未下发，或本地有修改";
  g("Applied").textContent=reason;
- g("Progress").classList.toggle("bad",!!(live()&&state.fault));
- if(!busy){g("Progress").textContent=!live()?"等待动作组反馈":launching?"等待固件执行状态…":state.state===9?"正在运行“"+(profile.groups[state.group]?.name??("组"+(state.group+1)))+"” · 步骤 "+Math.min(state.step+1,state.groupCount)+" / "+state.groupCount+(state.waitingConfirm?" · 等待人工确认":""):state.fault?"已停止："+(M.faults[state.fault]??state.fault):state.state===6?"动作组完成。底盘保持暂停，可调整参数、再次运行或继续循迹。":"只需调当前组。可先预演，再单步测试和整组运行。";}
+ const thisGroup=live()&&state.group===index();
+ g("Progress").classList.toggle("bad",!!(thisGroup&&state.fault));
+ g("PreviousResult").hidden=!(live()&&state.fault&&!thisGroup);if(!g("PreviousResult").hidden)g("PreviousResult").textContent="上次动作组"+(state.group+1)+"的结果（与当前组分开）："+(M.faults[state.fault]??state.fault); 
+ if(!busy){g("Progress").textContent=!live()?"等待动作组反馈":launching?"等待固件执行状态…":state.state===9?"正在运行“"+(profile.groups[state.group]?.name??("组"+(state.group+1)))+"” · 步骤 "+Math.min(state.step+1,state.groupCount)+" / "+state.groupCount+(state.waitingConfirm?" · 等待人工确认":""):state.fault&&thisGroup?"本组上次运行停止："+(M.faults[state.fault]??state.fault):state.state===6&&thisGroup?"动作组完成。底盘保持暂停，可调整参数、再次运行或继续循迹。":"只需调当前组。可先预演，再单步测试和整组运行。";}
  for(const x of document.querySelectorAll("#agSteps input,#agSteps select,#agSteps button,#agName,#agSelect,#agAddGroup,#agCopyGroup,#agAddStep,#agImport,#agPpr5,#agPpr6,#agConfirmPpr"))x.disabled=blocked;
  if(blocked){for(const x of document.querySelectorAll("[data-drive],#axisEnable,#axisDisable,#moveAxis,#dmEnable,#dmDisable,#moveDm,#servoEnable,#servoMode,#servoMove,#servoMinus,#servoPlus,#servoUnload,#servoStop,#gripClose,#gripOpen,#gripApply,#gripHold,#gripOff,#applyAccel,#applyDmRoute,#startVision,#setGains"))x.disabled=true;}
  for(const card of document.querySelectorAll(".group-step"))card.classList.toggle("running",live()&&state.state===9&&state.group===index()&&Number(card.dataset.step)===state.step);
- for(const [id,card]of feedback){const value=deviceStore.view(id,performance.now(),!!writer);const amount=id==="gripper"?value.values.pulse:value.values.position;card.children[1].textContent=Number.isFinite(amount)?amount.toFixed(id==="gripper"?0:2)+(id==="gripper"?" μs":id==="dm"?" rad":"°"):"—";card.children[2].textContent=value.online?value.status:"离线";card.children[2].className=value.tone;}
+ for(const [id,card]of feedback){const value=deviceStore.view(id,performance.now(),!!writer);const amount=id==="gripper"?value.values.pulse:value.values.position;card.children[1].textContent=Number.isFinite(amount)?amount.toFixed(id==="gripper"?0:2)+(id==="gripper"?" μs":id==="dm"?" rad":"°"):"—";card.children[2].textContent=value.online?value.status:(value.status==="等待反馈"?"等待设备反馈":"无新反馈"+(Number.isFinite(value.age)?" · "+Math.round(value.age)+" ms":""));card.children[2].className=value.tone;
+  if(poseSnapshot&&performance.now()-lastPoseMs<1500){if(id==="dm"&&(poseSnapshot.flags&1)&&Number.isFinite(value.values.position))card.children[1].textContent=poseSnapshot.theta.toFixed(2)+"° 世界 / "+value.values.position.toFixed(3)+" rad";
+   if((id==="4"||id==="5")&&(poseSnapshot.flags&(id==="4"?4:2)))card.children[1].textContent=(id==="4"?poseSnapshot.height:poseSnapshot.radius).toFixed(2)+" mm "+(id==="4"?"高度z":"半径r");}}
 }
 function selectView(name){
  cancelDrive(true);document.getElementById("manualView").hidden=name==="groupsView";document.getElementById("groupsView").hidden=name!=="groupsView";
@@ -111,10 +125,15 @@ function populate(){
 function field(parent,label,value,set,{min,max,step="any"}={}){const wrap=el("label",label),input=el("input");input.type="number";input.value=value??"";input.step=step;if(min!==undefined)input.min=min;if(max!==undefined)input.max=max;input.onchange=()=>{set(input.value.trim()===""?null:Number(input.value));changed();};wrap.appendChild(input);parent.appendChild(wrap);}
 function teach(s){
  if(!fresh()||locked())throw Error("请连接设备并先停止动作组");
- const id=s.type===1?String(s.device-1):s.type===2?"dm":s.type===5?"gripper":"servo"+s.device,view=deviceStore.view(id,performance.now(),!!writer);
+ const id=[1,7].includes(s.type)?String(s.device-1):[2,6].includes(s.type)?"dm":s.type===5?"gripper":"servo"+s.device,view=deviceStore.view(id,performance.now(),!!writer);
  if(!view.online||!Number.isFinite(s.type===5?view.values.pulse:view.values.position))throw Error("该设备的位置反馈过期或离线");
- if(s.type===5){s.target=Math.round(view.values.pulse);}else if(s.type===1){if(!profile.pprConfirmed)throw Error("请先核对并确认5/6号每转脉冲数");s.target=Math.round(view.values.position*profile.ppr[String(s.device)]/360);}else s.target=Number(view.values.position.toFixed(s.type===2?3:2));
- if(s.type===2)delete s.needsZeroTeach;
+ if([2,6].includes(s.type)&&!P.dmPositionAllowed(view.values.position))throw Error("当前位置超出−5～−1 rad，不能示教为运动目标");
+ if([6,7].includes(s.type)){
+  if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("坐标反馈过期");
+  if(s.type===6){if(!(poseSnapshot.flags&1))throw Error("世界角度基准失效或反馈过期");s.target=Number(poseSnapshot.theta.toFixed(5));}
+  else{const a=poseSnapshot.axes[s.device-5];if(!a?.calibrated)throw Error("请先标定该轴的毫米坐标");s.target=Number((a.value+(view.values.position-a.degrees)*a.scale/360).toFixed(4));}
+ }else if(s.type===5){s.target=Math.round(view.values.pulse);}else if(s.type===1){if(!profile.pprConfirmed)throw Error("请先核对并确认5/6号每转脉冲数");s.target=Math.round(view.values.position*profile.ppr[String(s.device)]/360);}else s.target=Number(view.values.position.toFixed(s.type===2?3:2));
+ if([2,6].includes(s.type))delete s.needsZeroTeach;
  changed();build();notify("已将当前位置填入此步；尚未发送运动命令");
 }
 function build(){
@@ -122,21 +141,25 @@ function build(){
  if(!list.steps.length)g("Steps").appendChild(el("div","点击“添加步骤”，选择机构并读取当前位置作为目标。","group-empty"));
  list.steps.forEach((s,i)=>{
   const card=el("article",undefined,"group-step");card.dataset.step=i;const head=el("div",undefined,"group-step-head"),fields=el("div",undefined,"group-step-fields");head.appendChild(el("strong","步骤 "+(i+1)));
-  const type=el("select");for(const [code,label]of [[1,"5/6号龙门架位置"],[2,"DM云台位置"],[3,"7号转盘角度"],[5,"SG90夹爪脉宽"],[4,"等待"],[8,"人工确认"]]){const o=el("option",label);o.value=code;type.appendChild(o);}type.value=s.type;type.onchange=()=>{Object.assign(s,DebugDefaults.step(Number(type.value)));delete s.needsZeroTeach;changed();build();};head.appendChild(type);
+  const type=el("select");for(const [code,label]of [[1,"5/6号龙门架位置"],[2,"DM原始位置 rad"],[6,"DM世界角度 °"],[7,"龙门架半径r / 高度z mm"],[3,"7号转盘角度"],[5,"SG90夹爪脉宽"],[4,"等待"],[8,"人工确认"]]){const o=el("option",label);o.value=code;type.appendChild(o);}type.value=s.type;type.onchange=()=>{Object.assign(s,DebugDefaults.step(Number(type.value)));delete s.needsZeroTeach;changed();build();};head.appendChild(type);
   for(const [label,fn]of [["上移",()=>{if(i)[list.steps[i-1],list.steps[i]]=[s,list.steps[i-1]];}],["下移",()=>{if(i+1<list.steps.length)[list.steps[i+1],list.steps[i]]=[s,list.steps[i+1]];}],["删除",()=>list.steps.splice(i,1)]]){const b=el("button",label);b.onclick=()=>{fn();changed();build();};head.appendChild(b);}
   card.appendChild(head);card.appendChild(fields);
-  if(s.type===1||s.type===3){const label=el("label","设备"),device=el("select");for(const id of s.type===1?[5,6]:s.device===8?[7,8]:[7]){const o=el("option",id+(id===7?" · 转盘":id===8?" · 已退役夹爪，请改SG90步骤":" · 龙门架"));o.value=id;device.appendChild(o);}device.value=s.device;device.onchange=()=>{s.device=Number(device.value);s.target=null;s.timedGrip=false;changed();build();};label.appendChild(device);fields.appendChild(label);}
-  if([1,2,3,5].includes(s.type))field(fields,s.type===1?"目标绝对脉冲":s.type===2?"目标位置 rad":s.type===5?"SG90脉宽 μs":"目标角度 °",s.target,v=>{s.target=v;if(s.type===2){delete s.needsZeroTeach;build();}},{min:s.type===5?500:s.type===3?0:undefined,max:s.type===5?2500:s.type===3?240:undefined,step:[1,5].includes(s.type)?1:"any"});
-  if(s.type===1||s.type===2)field(fields,s.type===1?"速度 RPM":"速度上限 rad/s",s.speed,v=>s.speed=v,{min:s.type===1?1:0});
-  if(s.type===2)card.appendChild(el("p","采用云台页全局加速度；低加速度时请相应增大本步超时。","hint"));
-  if(s.type===1)field(fields,"加速度档位",s.acc,v=>s.acc=v,{min:0,max:255,step:1});
+  if([1,7].includes(s.type)||s.type===3){const label=el("label","设备"),device=el("select");for(const id of [1,7].includes(s.type)?[5,6]:s.device===8?[7,8]:[7]){const o=el("option",id+(id===7?" · 转盘":id===8?" · 已退役夹爪，请改SG90步骤":s.type===7?(id===5?" · 高度z":" · 半径r"):" · 龙门架"));o.value=id;device.appendChild(o);}device.value=s.device;device.onchange=()=>{s.device=Number(device.value);s.target=null;s.timedGrip=false;changed();build();};label.appendChild(device);fields.appendChild(label);}
+  if([1,2,3,5,6,7].includes(s.type))field(fields,s.type===6?"世界角度 θ °":s.type===7?(s.device===5?"目标高度 z mm":"目标半径 r mm"):s.type===1?"目标绝对脉冲":s.type===2?"目标位置 rad":s.type===5?"SG90脉宽 μs":"目标角度 °",s.target,v=>{s.target=v;if([2,6].includes(s.type)){delete s.needsZeroTeach;build();}},{min:s.type===6||s.type===7&&s.device===6?0:s.type===5?500:s.type===3?0:s.type===2?-5:undefined,max:s.type===6?359.99999:s.type===5?2500:s.type===3?240:s.type===2?-1:undefined,step:[1,5].includes(s.type)?1:"any"});
+  if([1,2,6,7].includes(s.type))field(fields,[1,7].includes(s.type)?"速度 RPM":"速度上限 rad/s",s.speed,v=>s.speed=v,{min:[1,7].includes(s.type)?1:0});
+  if(s.type===2)card.appendChild(el("p","直接按目标位置和速度上限执行，按实际反馈判断到位。","hint"));
+  if([1,7].includes(s.type))field(fields,"加速度档位",s.acc,v=>s.acc=v,{min:0,max:255,step:1});
   if([3,4,5].includes(s.type))field(fields,s.type===5?"渐变/等待时间 ms":s.type===3?"运行时间 ms":"等待时间 ms",s.duration,v=>s.duration=v,{min:0,max:[3,5].includes(s.type)?30000:60000,step:1});
   field(fields,"步骤超时 ms",s.timeout,v=>s.timeout=v,{min:500,max:120000,step:100});
-  if(s.type===2&&s.needsZeroTeach)card.appendChild(el("p","云台零点已改变：请重新读取位置或修改目标，再下发本组。","servo-power"));
+  if([2,6].includes(s.type)&&s.needsZeroTeach)card.appendChild(el("p","云台零点已改变：请重新读取位置或修改目标，再下发本组。","servo-power"));
+  if(s.type===6){let hint="等待云台坐标回读";try{if(poseSnapshot)hint="对应DM "+P.worldToPosition(s.target,poseSnapshot).toFixed(5)+" rad；正前0°，正后180°，逆时针为正。";}catch(e){hint=e.message;}card.appendChild(el("p",hint,"hint"));}
+  if(s.type===7)card.appendChild(el("p","绝对毫米目标，需先标定该轴；执行后等新反馈到位再继续下一步。目标须在实测机械行程内。","hint"));
   if(s.type===3&&s.device===8)card.appendChild(el("p","旧8号总线夹爪已停用，请将本步改为SG90夹爪脉宽并重新示教。","hint"));
-  if(s.type===5)card.appendChild(el("p","固定50Hz：1500μs夹紧，2500μs松开。按时间完成，不代表实际夹牢；可加人工确认。","hint"));
-  const buttons=el("div",undefined,"actions");if([1,2,3,5].includes(s.type)){const b=el("button",s.type===5?"读取当前PWM指令填入此步":"读取当前位置填入此步");b.onclick=()=>{try{teach(s);}catch(e){notify(e.message,true);}};buttons.appendChild(b);}
-  if(s.type===5)for(const [label,pulse]of [["夹紧1500μs",1500],["松开2500μs",2500]]){const b=el("button",label);b.onclick=()=>{s.target=pulse;changed();build();};buttons.appendChild(b);}
+  if(s.type===5)card.appendChild(el("p","固定50Hz：1600μs夹紧，2500μs松开。按时间完成，不代表实际夹牢；可加人工确认。","hint"));
+  const buttons=el("div",undefined,"actions");if([1,2,3,5,6,7].includes(s.type)){const b=el("button",s.type===5?"读取当前PWM指令填入此步":"读取当前位置填入此步");b.onclick=()=>{try{teach(s);}catch(e){notify(e.message,true);}};buttons.appendChild(b);}
+  if(s.type===2){const convert=el("button","将此步转换为世界角度");convert.onclick=()=>{try{if(!poseSnapshot?.valid||performance.now()-lastPoseMs>=1500)throw Error("请先等待有效的角度基准回读");if(s.needsZeroTeach||!P.dmPositionAllowed(s.target))throw Error("请先重新示教有效rad目标");s.target=Number(P.motorToWorld(s.target,poseSnapshot).toFixed(5));s.type=6;changed();build();notify("已转换此步草稿；请重新下发，机构未运动");}catch(e){notify(e.message,true);}};buttons.appendChild(convert);}
+  if(s.type===7){const cal=el("button","前往毫米标定");cal.onclick=()=>{selectView("manualView");document.querySelector('[data-tab="gimbal"]').click();const input=document.getElementById("axisScale"+s.device);input.closest("details").open=true;input.scrollIntoView({block:"center"});input.focus();};buttons.appendChild(cal);}
+  if(s.type===5)for(const [label,pulse]of [["夹紧1600μs",1600],["松开2500μs",2500]]){const b=el("button",label);b.onclick=()=>{s.target=pulse;changed();build();};buttons.appendChild(b);}
   const one=el("button","只运行此步");one.onclick=()=>run(true,i);buttons.appendChild(one);card.appendChild(buttons);g("Steps").appendChild(card);
  });render();
 }
@@ -145,7 +168,7 @@ g("LineSpeed").value=profile.speed??80;g("LineSpeed").onchange=()=>{profile.spee
 g("LineStart").onclick=startLine;g("LinePause").onclick=stop;g("Stop").onclick=stop;
 g("Select").onchange=()=>{queryAt=0;build();};g("Name").onchange=()=>{group().name=g("Name").value.trim().slice(0,40)||("动作组"+(index()+1));changed();populate();};
 g("AddStep").onclick=()=>{if(group().steps.length>=16){notify("每组最多16步",true);return;}group().steps.push(DebugDefaults.step(4));changed();build();};
-for(const [id,copy]of [["AddGroup",false],["CopyGroup",true]])g(id).onclick=()=>{if(profile.visibleGroups>=12){notify("最多12组",true);return;}const n=profile.visibleGroups++;profile.groups[n]=copy?JSON.parse(JSON.stringify(group())):{name:"动作组"+(n+1),steps:[],reviewed:false};if(copy)profile.groups[n].name+=" 副本";changed();populate();g("Select").value=String(n);build();};
+for(const [id,copy]of [["AddGroup",false],["CopyGroup",true]])g(id).onclick=()=>{if(profile.visibleGroups>=12){notify("最多12组",true);return;}const n=profile.visibleGroups++;profile.groups[n]=copy?JSON.parse(JSON.stringify(group())):{name:"动作组"+(n+1),steps:[],reviewed:false};if(copy)profile.groups[n].name+=" 副本";changed();populate();g("Select").value=String(n);queryAt=0;build();notify("已"+(copy?"复制为":"新增")+"动作组"+(n+1)+"，设备反馈共用，无需重新连接；编辑后下发当前组");};
 g("Apply").onclick=()=>job(async check=>{await upload(check);notify("当前组已下发并核对，无需配置其余动作组");});g("Dry").onclick=()=>run(false);g("Run").onclick=()=>run(true);
 g("ConfirmStep").onclick=async()=>{try{await command(26,M.control(5));}catch(e){notify(e.message,true);}};
 g("Save").onclick=()=>{save();notify("动作草稿已保存到浏览器，可继续导出JSON");};g("Export").onclick=()=>download("xgx-action-groups.json",JSON.stringify(profile,null,2));
@@ -153,7 +176,7 @@ g("Import").onchange=()=>job(async check=>{const file=g("Import").files[0];if(!f
 for(const id of [5,6])g("Ppr"+id).onchange=()=>{profile.ppr[id]=number("agPpr"+id);profile.pprConfirmed=false;changed();g("PprStatus").textContent="参数已修改，请核对后确认";};
 g("ConfirmPpr").onclick=()=>{try{for(const id of [5,6]){const value=number("agPpr"+id);if(!Number.isInteger(value)||value<=0)throw Error("每转脉冲数应为正整数");profile.ppr[id]=value;}profile.pprConfirmed=true;changed();g("PprStatus").textContent="已确认换算参数";}catch(e){notify(e.message,true);}};
 for(const button of document.querySelectorAll("[data-view]"))button.onclick=()=>selectView(button.dataset.view);
-function invalidateGimbal(){let count=0;for(const group of profile.groups)for(const step of group.steps)if(step.type===2){if(!step.needsZeroTeach)count++;step.needsZeroTeach=true;}if(count){save();build();log("云台零点改变，"+count+"个云台步骤需要重新示教");}}
+function invalidateGimbal(){let count=0;for(const group of profile.groups)for(const step of group.steps)if([2,6].includes(step.type)){if(!step.needsZeroTeach)count++;step.needsZeroTeach=true;}if(count){save();build();log("云台零点改变，"+count+"个云台步骤需要重新示教");}}
 window.XgxGroups={receive,render,reset,locked,interrupt:cancel,beforeDisconnect,startLine,invalidateGimbal};
 for(const [id,name]of [["4","5号龙门架"],["5","6号龙门架"],["dm","DM云台"],["servo7","7号转盘"],["gripper","SG90夹爪 · 无反馈"]]){const card=el("div");card.appendChild(el("small",name));card.appendChild(el("strong","—"));card.appendChild(el("small","离线"));g("Feedback").appendChild(card);feedback.set(id,card);}
 populate();selectView(location.hash==="#groups"?"groupsView":"manualView");refreshButtons();

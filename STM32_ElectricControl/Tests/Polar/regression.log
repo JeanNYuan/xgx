@@ -1,0 +1,20 @@
+PASS: ID7 servo parsing/jog/time, retired ID8 rejected, SG90 action29 wire fields; existing motion/ACK/acceleration/parser regression
+PASS: eight feedback devices plus one local PWM controller, individual offline/fault state, servo unit conversion, field freshness, trace gaps, CSV, reset and bounded retention
+PASS: two independent links, boot read-only, byte-exact legacy frames, echo/checksum parsing, feedback, voltage diagnostics, offline/mode guards, single-shot movement, TX timeout, emergency queue cancellation and torque unload
+PASS: servo command routing, versioned telemetry, UART5/legacy-second-link callback dispatch;  batched commands, ACK replay without re-execution, ACK queue reserve, missing TX interrupt recovery, disable command
+PASS: mission framing, signed vision fields, step units/ranges, gripper policy, transactional profile and firmware hash fixture 1505828492
+PASS: actual JavaScript action packets accepted by C firmware, all 12 groups and FNV profile hash match
+PASS: standalone line start without ring tasks or mechanism readiness, independent one-group execution without 12-group setup, per-group hash, pause-before-group and manual-only resume
+PASS: actual SG90 driver with mission type5, time-based completion, no invented servo feedback, hold on completion/line resume/stop, no retired ID8 stop deadlock
+PASS: zero-point change invalidates only groups containing gimbal coordinates
+PASS: four-ring full route, six phases, RGB inventory/held-first placement, duplicate/old rings, dry-run isolation, heartbeat loss, duplicate colors, manual confirmation, transactional upload, single-step and new-feedback completion
+PASS: fresh-frame alignment, main-loop replay rejection, phase/color gates, 3/4-frame confirmation, stale reset, actual UART text parsing, malformed samples and standalone OK rejection
+PASS: real 9-byte CRC line frames, forward+yaw vector PID, fragmented RING, legacy CROSS isolation, 80mm/s mission speed and simulated/real input isolation
+PASS: supplied defaults, separate 5/6 jog presets, safe new-group defaults, zero-coordinate teach guard, action30 and fragmented zero telemetry
+PASS: fresh/disabled/stationary zero guards, exact FE special frames on both routes, no repeated save, real near-zero readback, timeout, stale-stream cancellation and latched disable
+PASS: first CAN frame is exact final position/velocity, repeated target unchanged, immediate retarget/hold, validation, disable/zero/stale/latch cancellation and no automatic replay
+PASS: control action32, modes/heartbeat, speed validation and fragmented versioned actual-mode telemetry
+PASS: boot manual, fresh-frame gate, cancel waiting/approach/alignment/resume timers, complete auto route, heartbeat/vision/latch stop, group ownership and isolated line mode
+PASS: host hard limits, world angle/back180/CCW mapping, 401 roundtrips, unreachable and uncalibrated guards, action group rejection and fragmented coordinate telemetry
+PASS: raw limits/endpoints, 401 motor/world round-trips, rear180/CCW examples, wrapping/unreachable angles, calibrated r6/z5/XY and pulse targets, uncalibrated/stale flags, read-only vision pose query, out-of-range hold and zero invalidation
+PASS: enable-before-move, new feedback required, no duplicate enable, cancel/timeout/disconnect/latch/fault guards, servo position-mode guard, selective group preparation

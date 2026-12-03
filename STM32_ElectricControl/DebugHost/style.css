@@ -24,3 +24,7 @@ nav{flex-wrap:wrap}#servos .actions{flex-wrap:wrap;margin:10px 0}#servos .action
 .gripper-readback{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0}.gripper-readback>div{padding:12px;background:#0e1723;border:1px solid var(--line);border-radius:8px}.gripper-readback small{display:block;color:var(--muted);font-size:12px}.gripper-readback strong{font-size:18px}#gripSlider{width:100%;accent-color:var(--teal);margin:14px 0}#gripper h2{margin-bottom:10px}
 
 .dm-ramp{border:1px solid #35465e;border-radius:10px;padding:12px;margin:12px 0}.dm-ramp .hint{overflow-wrap:anywhere}.dm-ramp b{color:var(--accent,#51d6c2)}
+
+.control-modes{margin:18px 0}.control-modes .actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.control-modes button.active{outline:2px solid #51d6c2;outline-offset:2px}.control-modes .hint{overflow-wrap:anywhere}@media(max-width:650px){.control-modes .actions{grid-template-columns:1fr}}
+
+.polar-panel{border:1px solid #35465e;border-radius:10px;padding:12px;margin:12px 0}.polar-panel strong{display:block;color:#51d6c2;margin-top:6px}.polar-panel p{overflow-wrap:anywhere}.polar-panel details{margin-top:12px}

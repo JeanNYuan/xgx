@@ -2,6 +2,7 @@
 #include "chassis.h"
 #include "robot_can.h"
 #include "zdt42_can.h"
+#include "robot_pose.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,7 @@ static void ParseLine(void)
 {
  int phase,dx,dy,deg,aligned,state,used=0;unsigned session;char color,order[8];bool ok=false;
  if(simulated)return;
+ if(strcmp(line,"$POSE?")==0){RobotPose_Send(vision_uart);return;}
  /* 上电第二块模式：K230 AUTO_RUN 会话号可能和 F407 默认不同，直接收，不校验 session。 */
  if((middle_approach||expected_phase)&&sscanf(line,"$P,%u,%d,%c,%d,%d,%d,%d,%d%n",&session,&phase,&color,&dx,&dy,&deg,&aligned,&state,&used)==8&&line[used]=='\0'&&(middle_approach||session==session_id))ok=Sample((unsigned)phase,color,dx,dy,deg,aligned,state);
  else if(!expected_phase&&sscanf(line,"$P,%d,%c,%d,%d,%d,%d,%d%n",&phase,&color,&dx,&dy,&deg,&aligned,&state,&used)==7&&line[used]=='\0')ok=Sample((unsigned)phase,color,dx,dy,deg,aligned,state);

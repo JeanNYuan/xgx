@@ -22,7 +22,7 @@ static void feed(uint8_t state,float pos,float vel){rx_state=state;rx_position=p
 int main(void){
  CAN_HandleTypeDef can={.Init={.TimeSeg1=10,.TimeSeg2=16}};assert(Dm4310_Init(&can)==HAL_OK);tick=100;
  assert(Dm4310_SetZero()==-4);feed(1,2,0);assert(Dm4310_SetZero()==-12&&zero_frames==0);
- assert(Dm4310_SetPosition(2,10));tick+=20;Dm4310_Poll();assert(streaming);Dm4310_Disable();tick+=20;feed(0,2,0);assert(!disable_pending&&!streaming);
+ assert(Dm4310_SetPosition(-2,10));tick+=20;Dm4310_Poll();assert(streaming);Dm4310_Disable();tick+=20;feed(0,2,0);assert(!disable_pending&&!streaming);
  feed(0,2,.2f);assert(Dm4310_SetZero()==-13);feed(0,2,0);
  free_slots=0;assert(Dm4310_SetZero()==-4&&zero_frames==0&&dm4310.zero_requests==0);free_slots=3;
  assert(Dm4310_SetZero()==1&&last_id==1&&zero_frames==1&&aborts);for(unsigned i=0;i<7;i++)assert(last_data[i]==255);assert(last_data[7]==254);
