@@ -103,6 +103,8 @@ static bool middle_block_ready;
 static uint32_t middle_last_run_ms;
 static uint32_t middle_align_done_ms; /* 对准完成时刻，0=未完成；5秒后恢复巡线 */
 static bool middle_line_resumed;      /* 已恢复巡线，进入正常巡线阶段 */
+static bool middle_ring_watch;        /* 已切红环模式 */
+static uint32_t middle_ring_align_ms; /* 红环对准停稳时刻，0=未完成 */
 #endif
 
 #if defined(ZDT42_VISION_TARGET)
@@ -263,8 +265,31 @@ int main(void)
     uint32_t now = HAL_GetTick();
     if (middle_line_resumed)
     {
-        /* 正常巡线：armed=true，LineFollow_Update 接管底盘，遇十字由 OnCross 停。 */
-        LineFollow_Update();
+        /* 物块已完成：切红环模式，360 全速巡线找红环；环进中心带停车对准。 */
+        if (!middle_ring_watch)
+        {
+            BlockVision_EnableRingWatch(1U, 'R');   /* 切 find_rings 找红环(只一次) */
+            middle_ring_watch = true;
+        }
+        if (middle_ring_align_ms == 0U)
+        {
+            /* 未对准前：360 全速巡线接近 */
+            if (robot_can.vision_enabled)
+            {
+                LineFollow_Update();
+            }
+            /* 红环进中心带 + 对准停稳：停车并记录时刻 */
+            if (BlockVision_MiddleStage() == 2U)
+            {
+                middle_ring_align_ms = now;
+                Chassis_Stop();
+            }
+        }
+        else
+        {
+            /* 圆环已对准停稳：冻结底盘(BlockVision 内部也锁)，保持。 */
+            Chassis_Stop();
+        }
     }
     else if (now >= MIDDLE_BOOT_WAIT_MS)
     {

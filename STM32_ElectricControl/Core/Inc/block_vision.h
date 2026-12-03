@@ -44,6 +44,9 @@ void BlockVision_SetSession(uint32_t session);
    物块串口只盯第二块；进中心带后停车，再复用 dx->底盘 / dy->龙门架闭环
    自动对准，对准完成停稳。 */
 void BlockVision_EnableMiddleWatch(uint32_t session);
+/* 圆环模式：抓完物块后切到找环(phase=4,target=红R)。发 $PHASE 让 K230 进 find_rings，
+   圆环进中心带(state=2)后停车+闭环对准，逻辑同物块。 */
+void BlockVision_EnableRingWatch(uint32_t session, uint8_t color);
 /* 中间块模式阶段：0=接近直行 1=停车后自动对准中 2=已对准停稳 */
 uint8_t BlockVision_MiddleStage(void);
 bool BlockVision_Inject(uint8_t phase, uint8_t color, int16_t dx, int16_t dy, int16_t deg, uint8_t aligned, uint8_t state);

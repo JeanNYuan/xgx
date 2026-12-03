@@ -16,6 +16,9 @@ static uint32_t errors_seen,processed,last_gantry_ms,last_phase_tx;
 static uint32_t session_id;
 static uint8_t expected_phase,target,aligned_count,aligned_color;
 static bool enabled,actuate=true,simulated,grab_latched,axis_stopped,phase_seen,middle_approach,middle_align,middle_done;
+/* ring_watch: 圆环模式。需要主动发 $PHASE,<session>,4,<color> 让 K230 进入找环模式；
+   之后复用 middle_approach 的"进中心带停车 -> 切闭环对准"逻辑。 */
+static bool ring_watch;
 static void Arm(void){if(vision_uart&&vision_uart->RxState==HAL_UART_STATE_READY)(void)HAL_UART_Receive_IT(vision_uart,&rx_byte,1);}
 static bool Color(int c){return c=='R'||c=='G'||c=='B';}
 static bool Sample(unsigned phase,int color,int dx,int dy,int deg,int aligned,int state)
@@ -47,7 +50,7 @@ void BlockVision_RxCplt(UART_HandleTypeDef *uart)
 void BlockVision_UartError(UART_HandleTypeDef *uart){if(uart==vision_uart)++block_vision.rx_errors;}
 static void Configure(bool on,uint8_t phase,uint8_t color,bool move,bool injected)
 {
- enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;middle_align=false;middle_done=false;
+ enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;middle_align=false;middle_done=false;ring_watch=false;
  processed=block_vision.frames;size=0;tail=head;errors_seen=block_vision.rx_errors;block_vision.aligned=0;block_vision.phase=1;block_vision.vision_phase=phase;block_vision.color='?';last_phase_tx=HAL_GetTick()-500U;Chassis_Stop();
  if(!on&&vision_uart&&!injected)(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)"$STOP\n",6,5);
 }
@@ -62,6 +65,15 @@ void BlockVision_EnableMiddleWatch(uint32_t session)
     session_id = session;
     middle_approach = true;
 }
+/* 圆环模式：抓完物块后切到这里(pahse=4,target=R)，K230 改用 find_rings 找红环。
+   进中心带(state=2)后复用 MiddleStage + 停车 + 闭环对准，逻辑与物块完全一致。 */
+void BlockVision_EnableRingWatch(uint32_t session, uint8_t color)
+{
+    Configure(true, 4U, color ? color : 'R', false, false);
+    session_id = session;
+    middle_approach = true;
+    ring_watch = true;
+}
 bool BlockVision_IsEnabled(void){return enabled;}
 uint8_t BlockVision_MiddleStage(void){return middle_done?2U:(middle_align?1U:0U);}
 bool BlockVision_Inject(uint8_t phase,uint8_t color,int16_t dx,int16_t dy,int16_t deg,uint8_t aligned,uint8_t state){return enabled&&simulated&&Sample(phase,color,dx,dy,deg,aligned,state);}
@@ -75,8 +87,9 @@ void BlockVision_Update(void)
     不冻结的话，物块漂移会把 centered/grab_latched 清零、闭环又把车带动。 */
  if(middle_done){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);return;}
  uint32_t now=HAL_GetTick();
- /* 第二块模式绝不能发 $PHASE，否则 K230 会退出 AUTO_RUN 轨迹跟踪。 */
- if(!middle_approach&&expected_phase&&!simulated&&!phase_seen&&now-last_phase_tx>=500U){char command[40];int n=snprintf(command,sizeof(command),"$PHASE,%lu,%u,%c\n",(unsigned long)session_id,expected_phase,target);(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)command,(uint16_t)n,5);last_phase_tx=now;}
+ /* 第二块模式绝不能发 $PHASE，否则 K230 会退出 AUTO_RUN 轨迹跟踪。
+    但圆环模式(ring_watch)必须发 $PHASE,4,<色> 才能切到 find_rings。 */
+ if((!middle_approach||ring_watch)&&expected_phase&&!simulated&&!phase_seen&&now-last_phase_tx>=500U){char command[40];int n=snprintf(command,sizeof(command),"$PHASE,%lu,%u,%c\n",(unsigned long)session_id,expected_phase,target);(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)command,(uint16_t)n,5);last_phase_tx=now;}
  if(!phase_seen||now-block_vision.last_frame_ms>=FRAME_TIMEOUT_MS){if(actuate)Chassis_Stop();aligned_count=0;grab_latched=false;block_vision.phase=1;return;}
  bool valid=(expected_phase?block_vision.state==1||block_vision.state==2:block_vision.state==0)&&Color(block_vision.color)&&(target=='?'||block_vision.color==target);
  bool centered=valid&&block_vision.aligned&&abs(block_vision.dx)<=6&&abs(block_vision.dy)<=8&&abs(block_vision.deg_x100)<=(expected_phase>=4?200:300);
