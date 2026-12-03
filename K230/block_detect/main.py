@@ -360,9 +360,10 @@ def handle_rx():
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
-            # V3: STOP 只暂停输出，保留会话/排除/对准，供同会话恢复
-            ACTIVE = False
-            print(">>> STOP 暂停输出（保留 session=%d 状态）" % SESSION)
+            # Ignore STOP for output: keep detecting/reporting so the red
+            # ring is still seen after the pickup stage. Only the underlying
+            # session state is kept; STOP no longer freezes the loop.
+            print(">>> STOP ignored - keep detecting for red ring")
 
 
 def pick_block(img):
@@ -441,6 +442,17 @@ def mid_update(img):
     """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
     global mid_episode, mid_locked, mid_color, mid_align_cnt
     now = time.ticks_ms()
+    # Red block == red ring. Any red target at the grab center is reported as
+    # red state=2 immediately, no phase / latch flag needed.
+    red = find_color(img, 'R')
+    if red is not None:
+        rx, ry = red[0], red[1]
+        rdx = int(rx - GRAB_X)
+        rdy = int(ry - GRAB_Y)
+        if abs(rdx) <= MID_CROSS_BAND and abs(rdy) <= DY_TOL_PX * 3:
+            rdy = -rdy      # 6号电机方向反，与 V3 约定一致
+            mid_log("RED_RING", (rx, ry, 'R', red[4]), 2)
+            return 'R', rdx, rdy, 0, True, 2
     r = find_rightmost_block(img)
 
     if r is not None:
@@ -563,6 +575,8 @@ def main():
                     on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
             else:
                 # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
+                # 兼容：环若画得细/断续导致 find_rings 找不到，就回退找同色实心块，
+                # 红色物块 == 红色圆环，位置一样当放置点上报。
                 if TARGET in "RGB":
                     rings = find_rings(img, TARGET)
                     if rings:
@@ -573,6 +587,17 @@ def main():
                         deg = math.degrees(math.atan(dx / F_PX))
                         deg_x100 = int(deg * 100)
                         on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+                    else:
+                        # fallback: solid block of TARGET color is also a valid ring center
+                        blk = find_color(img, TARGET)
+                        if blk is not None:
+                            rx, ry = blk[0], blk[1]
+                            color = TARGET
+                            dx = int(rx - GRAB_X)
+                            dy = int(ry - GRAB_Y)
+                            deg = math.degrees(math.atan(dx / F_PX))
+                            deg_x100 = int(deg * 100)
+                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
 
             # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
             dy = -dy
