@@ -318,15 +318,11 @@ int main(void)
             middle_align_done_ms = now;
             Chassis_Stop();
         }
-        /* 停满 5 秒：恢复全速 360 巡线并切红环模式。
-           ★必须调 EnableRingWatch：它内部 Configure 清除 middle_done
-           （否则 BlockVision_Update 每帧 Chassis_Stop 把车锁死在蓝块前），
-           且不发 $STOP，物块卡继续识别找红环。 */
+        /* 停满 5 秒：关物块视觉，恢复全速 360 巡线。 */
         if (middle_align_done_ms && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
         {
-            BlockVision_EnableRingWatch(1U, 'R');   /* 清 middle_done + 切红环，不发STOP */
-            middle_ring_watch = true;               /* 下面分支不再重复切 */
-            (void)LineFollow_SetSpeed(360.0f);
+            BlockVision_SetEnabled(false);
+            (void)LineFollow_SetSpeed(360.0f);   /* ★恢复全速，别停在 120 */
             LineFollow_Start();
             robot_can.vision_enabled = 1U;
             middle_line_resumed = true;
