@@ -464,19 +464,6 @@ def mid_update(img):
     global mid_episode, mid_locked, mid_color, mid_align_cnt
     global _tx_rect, _tx_color
     now = time.ticks_ms()
-    # Red block == red ring. Any red target at the grab center is reported as
-    # red state=2 immediately, no phase / latch flag needed.
-    red = find_color(img, 'R')
-    if red is not None:
-        rx, ry = red[0], red[1]
-        rdx = int(rx - GRAB_X)
-        rdy = int(ry - GRAB_Y)
-        if abs(rdx) <= MID_CROSS_BAND and abs(rdy) <= DY_TOL_PX * 3:
-            rdy = -rdy      # 6号电机方向反，与 V3 约定一致
-            _tx_rect = red[4].rect()
-            _tx_color = 'R'
-            mid_log("RED_RING", (rx, ry, 'R', red[4]), 2)
-            return 'R', rdx, rdy, 0, True, 2
     r = find_rightmost_block(img)
 
     if r is not None:
