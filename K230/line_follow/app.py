@@ -169,6 +169,12 @@ LINE_COAST_MAX_FRAMES = 6   # NNone
 # 3  center_x ()
 #    ROI 
 LINE_STRAIGHT_MAX_DRIFT_PX = 20
+# A straight needs BOTH a near-vertical line AND small error. Mid-arc the car
+# can be tangent (line looks vertical) but error is large -> refused as straight.
+STRAIGHT_MAX_ERR_PX = 60
+# The straightness scan runs on a tall ROI: far rows have a thin line, so
+# require only 2 samples (10px) to count a row as having the line.
+STRAIGHT_MIN_LINE_POINTS = 2
 _last_line_x = None         # 
 _reacquire_count = 0        # 
 _reacquire_candidate = None # 
@@ -682,7 +688,7 @@ def get_line_centers_per_row(img, roi, layout):
             best_count = run_count
             best_start = run_start
 
-        if best_count >= MIN_LINE_POINTS:
+        if best_count >= STRAIGHT_MIN_LINE_POINTS:
             centers.append(best_start + (best_count * SCAN_X_STEP) // 2)
         else:
             centers.append(None)
@@ -691,10 +697,13 @@ def get_line_centers_per_row(img, roi, layout):
 
 
 def is_line_near_vertical(centers):
-    """Line is near vertical (straight) if enough rows have a line and the
-    horizontal drift across the tall span is small."""
+    """Straight requires: the line is visible across MOST of the tall span
+    (a real straight spans the whole frame; on a curve the line exits the
+    side so upper rows are None), AND horizontal drift is small."""
+    total = len(centers)
     valid = [c for c in centers if c is not None]
-    if len(valid) < 3:
+    # need line present in >= 5 of 6 rows; curves drop upper rows -> refused
+    if len(valid) < 5 or total < 6:
         return False
     return max(valid) - min(valid) <= LINE_STRAIGHT_MAX_DRIFT_PX
 
@@ -979,12 +988,16 @@ def get_line_state(img, cam_w, cam_h, layout):
         hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
-    # 
+    # line near vertical AND error small.
+    # A curve mid-arc can still look vertical (car tangent) but error is large,
+    # so require |error| small too -- this refuses "half-way through an arc".
     line_centers = get_line_centers_per_row(img, straight_roi, layout)
     line_straight = is_line_near_vertical(line_centers)
 
     place = 1 if line_x is None else 0
     error = None if line_x is None else int((line_x - CALIB_CENTER_BASE * sx) / sx)
+    if error is None or abs(error) > STRAIGHT_MAX_ERR_PX:
+        line_straight = False
 
     return {
         "line_x": line_x,
