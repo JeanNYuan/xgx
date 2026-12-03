@@ -41,6 +41,12 @@ FRAME_SAVE_ENABLE  = True
 FRAME_SAVE_MS      = 1000          # 存帧间隔(ms)
 FRAME_SAVE_DIR     = "/sdcard/frames"
 
+# ---- 调试：上电自动识别（不等 F407 发 $PHASE）+ 画真实检测框 ----
+# True = 上电就进入取料识别态并画框，方便直接看识别结果；F407 的 $PHASE 到来后照常接管。
+AUTO_RUN       = True
+AUTO_SESSION   = 1       # 自动识别用的会话号（非0才会发 $P）
+AUTO_PHASE     = 1       # 1~3 取料：找最靠右未取物块
+
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
 # 图纸上 3 个固定【彩色】虚线多层圆环 = 放置点：红环放红块、黄环放黄块、
 # 蓝环放蓝块——颜色即身份，电控用 $TARGET,<R/Y/B> 指定当前要放的环。
@@ -256,10 +262,11 @@ def send(phase, color, dx, dy, deg_x100, aligned, state):
 rx_buf = ""
 
 # ---- V3 任务状态 ----
-SESSION = 0          # 当前会话（0=未激活，不发 P）
-PHASE = 0            # 当前阶段 1~6
+# AUTO_RUN 时上电即置为自动识别态，无需等 F407 发 $PHASE；真 PHASE 到来后按正常逻辑接管。
+SESSION = AUTO_SESSION if AUTO_RUN else 0   # 当前会话（0=未激活，不发 P）
+PHASE = AUTO_PHASE if AUTO_RUN else 0        # 当前阶段 1~6
 TARGET = '?'         # 放料目标颜色 R/G/B，取料为 ?
-ACTIVE = False       # 是否处于识别上报状态（STOP 置 False，不清会话/排除）
+ACTIVE = AUTO_RUN    # 是否处于识别上报状态（STOP 置 False，不清会话/排除）
 taken = set()        # 已取走的颜色（取料阶段排除用）
 locked_color = None  # 当前锁定目标颜色（对准期间不跳目标）
 align_cnt = 0        # 连续对准帧计数
@@ -352,7 +359,8 @@ def main():
             if DEBUG_MODE:
                 img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
                 save_frame(img)   # ★存原始帧（画框前），待命时也能留图
-                draw_debug(img, {}, "???", 0, 0, 0.0, False)
+                d_order, d_slots = detect(img)
+                draw_debug(img, d_slots, d_order, 0, 0, 0.0, False)
                 Display.show_image(img)
             time.sleep_ms(5)
             continue
@@ -420,8 +428,8 @@ def main():
             last_send = now
 
         if DEBUG_MODE:
-            order = detect(img)[0]   # detect 返回 (order, slots)，order 已是 str；不要再 str.join(str)
-            draw_debug(img, {}, order, dx, dy, deg_x100 / 100.0, aligned)
+            order, slots = detect(img)   # detect 返回 (order, slots)，order 已是 str
+            draw_debug(img, slots, order, dx, dy, deg_x100 / 100.0, aligned)
             Display.show_image(img)
         print("fps:%.1f ph:%d target:%s color:%s dx:%d dy:%d deg:%d aligned:%d state:%d taken:%s"
               % (clock.fps(), PHASE, TARGET, color, dx, dy, deg_x100, 1 if aligned else 0, state, "".join(sorted(taken))))
