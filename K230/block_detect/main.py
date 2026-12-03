@@ -311,7 +311,9 @@ TARGET = '?'         # 放料目标颜色 R/G/B，取料为 ?
 ACTIVE = AUTO_RUN    # 是否处于识别上报状态（STOP 置 False，不清会话/排除）
 taken = set()        # 已取走的颜色（取料阶段排除用）
 locked_color = None  # 当前锁定目标颜色（对准期间不跳目标）
-align_cnt = 0        # 连续对准帧计数
+align_cnt = 0        # pickup stage align counter
+pickup_align_cnt = 0
+ring_align_cnt = 0
 
 # 第二块（中间块）轨迹跟踪状态；真正 $PHASE 到来后自动让位给任务模式
 MIDDLE_TRACK   = AUTO_RUN
@@ -575,6 +577,65 @@ def mid_update(img):
     return color, dx, dy, deg_x100, (state == 2), state
 
 
+def stage_pickup(img):
+    """PHASE<=3: pick the rightmost untaken block. Returns
+    (color,dx,dy,deg_x100,aligned,state). Own align counter."""
+    global pickup_align_cnt, locked_color, _tx_rect, _tx_color
+    r = pick_block(img)
+    if r is not None and locked_color is not None and r[2] != locked_color:
+        r = None
+    if r is None:
+        pickup_align_cnt = 0
+        _tx_rect = None
+        _tx_color = '?'
+        return '?', 0, 0, 0, False, 8
+    cx, cy, key, blob = r
+    if locked_color is None:
+        locked_color = key
+    _tx_rect = blob.rect()
+    _tx_color = key
+    dx = int(cx - GRAB_X)
+    dy = int(cy - GRAB_Y)
+    deg = math.degrees(math.atan(dx / F_PX))
+    deg_x100 = int(deg * 100)
+    if abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8:
+        pickup_align_cnt += 1
+    else:
+        pickup_align_cnt = 0
+    state = 2 if pickup_align_cnt >= ALIGN_HOLD_N else (1 if pickup_align_cnt else 8)
+    return key, dx, -dy, deg_x100, (state == 2), state
+
+
+def stage_ring(img):
+    """PHASE>=4: red drop-ring. Stop on sight after a 1s grace period.
+    Returns (color,dx,dy,deg_x100,aligned,state). Own align counter."""
+    global ring_align_cnt, _tx_rect, _tx_color, _ring_start_ms
+    ring_ready = time.ticks_diff(time.ticks_ms(), _ring_start_ms) >= 1000
+    rx = ry = None
+    rings = find_rings(img, TARGET) if TARGET in "RGB" else []
+    if rings and ring_ready:
+        rx, ry, r_est = rings[-1]
+        _tx_rect = (int(rx - r_est), int(ry - r_est), int(r_est * 2), int(r_est * 2))
+    else:
+        blk = find_color_loose(img, TARGET) if ring_ready else None
+        if blk is not None:
+            rx, ry = blk[0], blk[1]
+            _tx_rect = blk[4].rect()
+    if rx is None:
+        ring_align_cnt = 0
+        _tx_rect = None
+        _tx_color = '?'
+        return '?', 0, 0, 0, False, 8
+    _tx_color = TARGET
+    dx = int(rx - GRAB_X)
+    dy = int(ry - GRAB_Y)
+    deg = math.degrees(math.atan(dx / F_PX))
+    deg_x100 = int(deg * 100)
+    ring_align_cnt += 1
+    state = 2                      # stop on sight, no position gate
+    return TARGET, dx, -dy, deg_x100, True, state
+
+
 def main():
     # ★ locked_color / align_cnt 在本函数里会被赋值，必须声明 global，
     #   否则 Python 把它们当局部变量：AUTO_RUN 一进取料分支，
@@ -601,111 +662,28 @@ def main():
             continue
 
         img = sensor.snapshot(chn=CAM_CHN_ID_0).copy()
-        save_frame(img)           # ★存原始帧（画框前），颜色真实便于分析蓝色
-        dx = dy = deg_x100 = 0
-        deg = 0.0
-        color = '?'
-        state = 8
-        on_target = False
+        save_frame(img)
 
+        # Stage dispatch: each stage owns its state and returns the exact
+        # tuple that will be sent. No shared on_target/align_cnt between stages.
         if MIDDLE_TRACK:
-            # ---- 上电调试：只上报第二块（中间块），第一块仅用于计数 ----
             color, dx, dy, deg_x100, aligned, state = mid_update(img)
             deg = deg_x100 / 100.0
-            on_target = (state == 1 or state == 2)
+        elif PHASE <= 3:
+            color, dx, dy, deg_x100, aligned, state = stage_pickup(img)
+            deg = deg_x100 / 100.0
         else:
-            if PHASE <= 3:
-                # ---- 取料：找最靠右的未取物块；锁定后不跳色 ----
-                r = pick_block(img)
-                if r is not None:
-                    cx, cy, key, blob = r
-                    if locked_color is not None and key != locked_color:
-                        r = None   # 目标短暂丢失，优先等原目标回来，不换色冒充对准
-                if r is not None:
-                    cx, cy, key, blob = r
-                    if locked_color is None:
-                        locked_color = key
-                    color = key
-                    _tx_rect = blob.rect()
-                    _tx_color = key
-                    dx = int(cx - GRAB_X)
-                    dy = int(cy - GRAB_Y)
-                    deg = math.degrees(math.atan(dx / F_PX))
-                    deg_x100 = int(deg * 100)
-                    on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
-            else:
-                # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
-                # 兼容：环若画得细/断续导致 find_rings 找不到，就回退找同色实心块，
-                # 红色物块 == 红色圆环，位置一样当放置点上报。
-                if TARGET in "RGB":
-                    rings = find_rings(img, TARGET)
-                    # Grace period after switching to ring mode: ignore red
-                    # for 1s so the pickup block in front of the camera is not
-                    # mistaken for the drop ring while the car drives away.
-                    ring_ready = time.ticks_diff(time.ticks_ms(), _ring_start_ms) >= 1000
-                    if rings and ring_ready:
-                        rx, ry, r_est = rings[-1]   # 最右的未放置环
-                        _tx_rect = (int(rx - r_est), int(ry - r_est),
-                                    int(r_est * 2), int(r_est * 2))
-                        _tx_color = TARGET
-                        color = TARGET
-                        dx = int(rx - GRAB_X)
-                        dy = int(ry - GRAB_Y)
-                        deg = math.degrees(math.atan(dx / F_PX))
-                        deg_x100 = int(deg * 100)
-                        on_target = (abs(deg_x100) <= 2500 and abs(dx) <= 60 and abs(dy) <= 30)
-                    else:
-                        # fallback: any red target (dashed ring blurred into a
-                        # patch at speed) is valid; use its centroid as center.
-                        blk = find_color_loose(img, TARGET) if ring_ready else None
-                        if blk is not None:
-                            rx, ry = blk[0], blk[1]
-                            _tx_rect = blk[4].rect()
-                            _tx_color = TARGET
-                            color = TARGET
-                            dx = int(rx - GRAB_X)
-                            dy = int(ry - GRAB_Y)
-                            deg = math.degrees(math.atan(dx / F_PX))
-                            deg_x100 = int(deg * 100)
-                            on_target = (abs(deg_x100) <= 2500 and abs(dx) <= 60 and abs(dy) <= 30)
-
+            color, dx, dy, deg_x100, aligned, state = stage_ring(img)
+            deg = deg_x100 / 100.0
             _ring_dbg_ms = time.ticks_ms()
-            # Log every frame while a red target is visible (short flash at
-            # 360mm/s); throttle only when nothing is found.
-            if PHASE >= 4 and (color == TARGET or
-                               time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500):
+            if color == TARGET or time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500:
                 _ring_dbg_last = _ring_dbg_ms
                 try:
                     with open(MID_LOG_PATH, "a") as f:
-                        f.write("%d RING rings=%d color=%s dx=%d dy=%d deg=%d on=%d\n"
-                                % (_ring_dbg_ms, len(rings) if TARGET in "RGB" else -1, color, dx, dy,
-                                   deg_x100, 1 if on_target else 0))
+                        f.write("%d RING color=%s dx=%d dy=%d deg=%d state=%d\n"
+                                % (_ring_dbg_ms, color, dx, dy, deg_x100, state))
                 except Exception:
                     pass
-            # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
-            dy = -dy
-
-            # ---- 对准计数：ring stage stops on sight (no position gate) ----
-            if PHASE >= 4:
-                # Red ring flashes by at 360mm/s; stop as soon as it is seen.
-                on_target = (color == TARGET)
-                hold_n = 1
-            else:
-                hold_n = ALIGN_HOLD_N
-            if on_target:
-                align_cnt += 1
-                if align_cnt >= hold_n:
-                    state = 2       # 已对准
-                else:
-                    state = 1       # 跟踪中
-            else:
-                align_cnt = 0
-                state = 8           # 丢失
-                color = '?'
-                _tx_rect = None
-                _tx_color = '?'
-                dx = dy = deg_x100 = 0
-            aligned = (state == 2)
 
         # 取料对准且尚未被取走时，记录本阶段锁定的颜色（下一 PHASE 到达后由 handle_rx 清 locked_color，
         # 这里把它加入 taken 的时刻放在 PHASE 推进时，见 handle_rx 中 PHASE 变化分支）
