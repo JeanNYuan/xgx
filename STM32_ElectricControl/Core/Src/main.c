@@ -86,7 +86,7 @@ void SystemClock_Config(void);
 #define CHASSIS_BOOT_MODE 1
 
 /* 上电第二块（中间块）接近模式：
-   1 = 120mm/s 循线前进，物块 K230 只盯第二块，对准后 F407 停车（当前调试用）
+   1 = 不跑巡线，底盘低速(120mm/s)直行，物块 K230 只盯第二块，对准后 F407 停车
    0 = 原行为：上电 360mm/s 纯巡线，物块视觉只在任务/action14 时启用 */
 #define MIDDLE_BLOCK_BOOT_APPROACH 1
 
@@ -196,11 +196,13 @@ int main(void)
   BlockVision_Init(&huart2);
   Mission_Init();
 #if MIDDLE_BLOCK_BOOT_APPROACH
-  /* 上电 120mm/s 前进找第二块：巡线和物块视觉并行，只有第二块对准才停车。 */
-  BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
-  (void)LineFollow_SetSpeed(120.0f);
-  LineFollow_Start();
-  robot_can.vision_enabled = 1U;
+  /* 上电低速直行找第二块：不启动巡线，物块视觉并行监听，第二块对准后直接停车。 */
+  {
+    ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
+    BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
+    robot_can.vision_enabled = 0U;
+    (void)Chassis_SetVelocity(&middle_velocity);
+  }
 #else
   LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
 #endif
@@ -231,12 +233,17 @@ int main(void)
     CAN_Bench_PollQueryComparison();
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
+#if MIDDLE_BLOCK_BOOT_APPROACH
+    /* 上电第二块接近模式：不跑巡线；底盘保持 120mm/s 直行，
+       物块视觉检测到第二块对准后直接 Chassis_Stop()。 */
+#else
     /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
        物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
+#endif
     BlockVision_Update();
     Mission_Update();
 #endif

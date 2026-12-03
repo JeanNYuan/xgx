@@ -40,8 +40,8 @@ extern volatile BlockVisionStatus block_vision;
 void BlockVision_Init(UART_HandleTypeDef *uart);
 void BlockVision_BeginPhase(uint8_t phase, uint8_t target_color, bool actuate, bool simulated);
 void BlockVision_SetSession(uint32_t session);
-/* 上电“第二块/中间块”接近模式：巡线继续跑，物块串口只盯第二块，
-   对准后暂停巡线并停车；不接管横向/龙门架运动。 */
+/* 上电“第二块/中间块”接近模式：底盘由 main.c 低速直行，不跑巡线；
+   物块串口只盯第二块，对准后直接停车；不接管横向/龙门架运动。 */
 void BlockVision_EnableMiddleWatch(uint32_t session);
 bool BlockVision_Inject(uint8_t phase, uint8_t color, int16_t dx, int16_t dy, int16_t deg, uint8_t aligned, uint8_t state);
 /* 在 HAL_UART_RxCpltCallback 里分发物块串口字节 */

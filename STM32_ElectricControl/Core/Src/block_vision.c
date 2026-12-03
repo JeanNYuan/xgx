@@ -1,6 +1,5 @@
 #include "block_vision.h"
 #include "chassis.h"
-#include "line_follow.h"
 #include "robot_can.h"
 #include "zdt42_can.h"
 #include <string.h>
@@ -84,9 +83,9 @@ void BlockVision_Update(void)
   else{aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;}
   if(aligned_count>=(expected_phase>=4?4U:3U)&&!grab_latched){grab_latched=true;++block_vision.grab_events;block_vision.phase=2;}
  }
- /* 第二块对准：让出巡线并停车。不开横向闭环、不动龙门架。 */
- if(middle_approach&&grab_latched){
-  LineFollow_Pause();
+ /* 第二块对准：直接停车。K230 已经做了 3 帧对准确认，这里不再等 F407 计数，
+    避免多等几百毫秒导致车已经走过头；中间模式本来也不跑巡线/横向/龙门架闭环。 */
+ if(middle_approach&&(grab_latched||(phase_seen&&block_vision.state==2U&&Color(block_vision.color)))){
   robot_can.vision_enabled=0U;
   Chassis_Stop();
   block_vision.phase=2U;
