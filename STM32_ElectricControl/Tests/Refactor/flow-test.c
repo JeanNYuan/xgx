@@ -9,6 +9,13 @@
 #include "robot_can.h"
 #include "chassis.h"
 #include "zdt42_can.h"
+#include "pickup_cycle.h"
+
+volatile PickupCycleStatus pickup_cycle;
+bool PickupCycle_StartStore(void){pickup_cycle.state=PICKUP_STORE;return true;}
+bool PickupCycle_StartPlace(void){pickup_cycle.state=PICKUP_PLACE;return true;}
+void PickupCycle_Update(void){}
+void PickupCycle_Cancel(void){pickup_cycle.state=PICKUP_IDLE;}
 
 volatile RobotCanCommand robot_can;
 static UART_HandleTypeDef block_uart,line_uart;
@@ -84,8 +91,10 @@ static void align_block(void)
 }
 static void wait_then_follow(void)
 {
-    for(unsigned i=0;i<249;i++){step(20);feed_block(1,'?',0,0,0,8);}
+    /* Five seconds alone must never release the car while storage is active. */
+    for(unsigned i=0;i<300;i++){step(20);feed_block(1,'?',0,0,0,8);}
     assert(control_mode.stage==AUTO_HOLD_BLOCK);
+    pickup_cycle.state=PICKUP_DONE;
     step(20);assert(control_mode.stage==AUTO_FOLLOW_RING&&robot_can.vision_enabled);
     /* Old phase1 red frames cannot suppress the phase4 command handshake. */
     uint32_t frames=block_vision.frames;
@@ -100,7 +109,11 @@ int main(void)
     assert(control_mode.stage==AUTO_ALIGN_RING&&!robot_can.vision_enabled&&velocity.vx==0);
     step(20);feed_block(4,'R',30,12,0,1);assert(velocity.vx<0);
     for(unsigned i=0;i<ALIGN_RING_FRAMES;i++){step(20);feed_block(4,'R',0,0,1,2);}
-    assert(control_mode.stage==AUTO_FINISHED&&velocity.vx==0);
+    assert(control_mode.stage==AUTO_PLACE_BLOCK&&velocity.vx==0);
+    for(unsigned i=0;i<300;i++)step(20);
+    assert(control_mode.stage==AUTO_PLACE_BLOCK&&!robot_can.vision_enabled);
+    pickup_cycle.state=PICKUP_DONE;step(20);
+    assert(control_mode.stage==AUTO_FINISHED);
     for(unsigned i=0;i<300;i++){step(20);feed_block(4,'R',0,0,1,2);}
     assert(control_mode.stage==AUTO_FINISHED&&!robot_can.vision_enabled);
 
@@ -123,5 +136,5 @@ int main(void)
     assert(control_mode.mode==CONTROL_MANUAL&&control_mode.reason==1);
     initialize();approach();robot_can.disable_latched=1;poll();commands=motion_commands;
     step(10000);assert(control_mode.mode==CONTROL_MANUAL&&motion_commands==commands&&velocity.vx==0);
-    puts("PASS: real block parser + alignment + flow owner + real line PID: warmup, fresh-camera gate, straight120, actual block alignment, hold5s, line360, first-visible ring stop/alignment, stale-phase rejection, cancellation, stream/heartbeat/latch stop");
+    puts("PASS: flow waits for storage completion before line following; ring alignment starts placement, completion holds stop; cancellation/timeouts retained");
 }

@@ -13,7 +13,7 @@ sys.path.insert(0,str(BLOCK))
 import vision_logic as V
 import vision_config as C
 
-def detection(color,x,y=120):return (color,x,y,(x-20,y-20,40,40))
+def detection(color,x,y=C.CENTER_Y):return (color,x,y,(x-20,y-20,40,40))
 def lock_second():
     tracker=V.MiddleTracker()
     for i in range(5):tracker.update([detection('G',200+i*5)],i*20)
@@ -43,7 +43,7 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(t.count,2)
     def test_rect_and_wire_use_same_current_geometry(self):
         t,_=lock_second();d=detection('B',180,130);s=t.update([d],120)
-        self.assertEqual((s.dx,s.dy,s.rect),(20,-10,d[3]))
+        self.assertEqual((s.dx,s.dy,s.rect),(20,C.Y_SIGN*(130-C.CENTER_Y),d[3]))
         self.assertEqual(s.state,V.TARGET_READY);self.assertFalse(s.aligned)
     def test_pickup_visible_offcenter_is_tracking(self):
         t=V.PickupTracker();s=t.update([detection('B',220)],set())
@@ -79,7 +79,7 @@ class VisionTests(unittest.TestCase):
         self.assertEqual((s.mode,s.session),('middle',1))
     def test_wire_exact_fields(self):
         s=V.VisionSession();s.command('$PHASE,9,4,R',0)
-        p=s.encode(s.update([detection('R',160,128)],1000))
+        p=s.encode(s.update([detection('R',160,C.CENTER_Y+8)],1000))
         self.assertEqual(p,b'$P,9,4,R,0,-8,0,1,2\n')
 
 def load_functions(path,names,globals):
@@ -89,8 +89,11 @@ def load_functions(path,names,globals):
     return globals
 
 class DetectorTests(unittest.TestCase):
-    def test_solid_blob_rejected_as_ring(self):
+    def test_ring_and_color_fallback_both_detect_target(self):
         class Blob:
+            def pixels(self):return 1000
+            def cx(self):return 160
+            def cy(self):return 120
             def w(self):return 40
             def h(self):return 40
             def x(self):return 140
@@ -100,7 +103,7 @@ class DetectorTests(unittest.TestCase):
             def __init__(self,solid):self.solid=solid
             def find_blobs(self,*args,**kwargs):return ([Blob()] if self.solid else []) if 'roi' in kwargs else [Blob()]
         g=load_functions(BLOCK/'main.py',{'detect_rings'},{'C':C})
-        self.assertEqual(g['detect_rings'](Image(True),'R'),[])
+        self.assertEqual(g['detect_rings'](Image(True),'R'),[('R',160,120,(140,100,40,40))])
         self.assertEqual(g['detect_rings'](Image(False),'R'),[('R',160,120,(140,100,40,40))])
 
 class LineTests(unittest.TestCase):

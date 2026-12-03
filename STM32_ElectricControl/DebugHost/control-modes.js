@@ -2,7 +2,7 @@
 "use strict";
 let waiting=null,timer=null,heartbeatBusy=false;
 const names=["手动调试","仅循迹","视觉自动流程","动作组 / 任务","单独视觉对准"];
-const stages=["待命","等待视觉就绪","固定直行接近物块","物块对准","对准后等待","巡迹找红环","红环对准","红环已对准，保持停车"];
+const stages=["待命","等待视觉就绪","固定直行接近物块","物块对准","抓取中间物块并存入托盘","巡迹找红环","红环对准","物块已放下，保持停车","从托盘取回并放到红环"];
 const valid=()=>!!fresh()&&!!controlSnapshot&&performance.now()-lastControlMs<1200;
 function reset(){clearTimeout(timer);timer=null;waiting=null;heartbeatBusy=false;}
 function render(){
@@ -12,7 +12,7 @@ function render(){
  }
  text("controlCurrent",live?(names[s.mode]??s.mode):"等待支持模式切换的新固件");
  if(live)text("mode",locked?"已锁存失能":names[s.mode]??s.mode);
- text("controlStage",live?(s.mode===2?stages[s.stage]+(s.wait?" · 剩余"+(s.wait/1000).toFixed(1)+"秒":""):s.mode===3?"动作组执行中；完成后保持停车":"自动流程已退出，不会计时恢复")+(s.reason===1?" · 上位机心跳超时，已退回手动":s.reason===2?" · 已由任务接管":s.reason===3?" · 物块视觉断流，已退回手动":s.reason===4?" · 循迹视觉断流，已退回手动":""):"上电自动流程由robot_config.h配置；切换模式会先停车。");
+ text("controlStage",live?(s.mode===2?(stages[s.stage]||"未知流程阶段")+([4,8].includes(s.stage)&&s.step?" · 第"+s.step+"/"+s.steps+"步":"")+(s.wait?" · 动作间隔剩余"+(s.wait/1000).toFixed(1)+"秒":""):s.mode===3?"动作组执行中；完成后保持停车":"自动流程已退出，不会计时恢复")+(s.reason===1?" · 上位机心跳超时，已退回手动":s.reason===2?" · 已由任务接管":s.reason===3?" · 物块视觉断流，已退回手动":s.reason===4?" · 循迹视觉断流，已退回手动":s.reason===5?" · 无法开始机构动作，请检查反馈/存盘状态":s.reason>=50?" · 机构故障"+(s.reason-50)+"，已停止；查看pickup_cycle":""):"上电自动流程由robot_config.h配置；切换模式会先停车。");
  if(live&&s.mode===2){
   document.getElementById("agLinePause").disabled=locked||!!waiting;
   for(const id of ["axisEnable","moveAxis","dmEnable","moveDm","servoEnable","servoMove","servoMinus","servoPlus","gripClose","gripOpen","gripApply","startVision","applyAccel"])document.getElementById(id).disabled=true;
@@ -30,7 +30,7 @@ async function select(mode){
   request={mode,revision:controlSnapshot.revision,accepted:false};waiting=request;refreshButtons();
   await send(32,{controlMode:mode,controlSpeed:speed,controlCruise:cruise});
   if(waiting!==request)return;request.accepted=true;
-  notify(mode===0?"停车和手动接管指令已接受，等待模式回读":mode===1?"仅循迹指令已接受，不进入物块/红环流程":"视觉自动流程已启动：等待视觉→接近物块→对准→等待→找红环");
+  notify(mode===0?"停车和手动接管指令已接受，等待模式回读":mode===1?"仅循迹指令已接受，不进入物块/红环流程":"视觉自动流程已启动：等待视觉→对准中间物块→抓取存盘→巡迹找红环→对准→取回放置；每步间隔5秒");
   receive();if(waiting)timer=setTimeout(()=>{waiting=null;notify("模式回读未确认，请检查连接和设备状态",true);refreshButtons();},2500);
  }catch(e){if(request&&waiting!==request)return;reset();notify(e.message,true);refreshButtons();}
 }

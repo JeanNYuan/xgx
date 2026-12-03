@@ -4,6 +4,7 @@
 #include "dm4310.h"
 #include "robot_pose.h"
 #include "control_mode.h"
+#include "pickup_cycle.h"
 #include "usart.h"
 #include "chassis.h"
 #include "hiwonder_servo.h"
@@ -503,7 +504,7 @@ static void MissionTelemetry(uint32_t now)
     Put32(c + 32, control_mode.wait_ms);
     Put32(c + 36, line_follow.received_frames);
     Put32(c + 40, block_vision.frames);
-    Put32(c + 44, 1U);
+    Put32(c + 44, 1U | ((pickup_cycle.step + 1U) << 8) | (pickup_cycle.count << 16));
     (void)Queue(0x27U, now, c, sizeof(c));
 }
 #endif

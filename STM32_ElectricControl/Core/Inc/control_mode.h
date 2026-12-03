@@ -17,10 +17,11 @@ typedef enum
     AUTO_WAIT_VISION,
     AUTO_APPROACH_BLOCK,
     AUTO_ALIGN_BLOCK,
-    AUTO_HOLD_BLOCK,
+    AUTO_HOLD_BLOCK, /* Wire value 4: now performs pickup and tray storage. */
     AUTO_FOLLOW_RING,
     AUTO_ALIGN_RING,
-    AUTO_FINISHED
+    AUTO_FINISHED,
+    AUTO_PLACE_BLOCK
 } AutoStage;
 typedef struct
 {

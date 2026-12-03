@@ -13,4 +13,8 @@ try{
  if($LASTEXITCODE -ne 0){throw 'Flow compilation failed'}
  & $exe
  if($LASTEXITCODE -ne 0){throw 'Flow integration regression failed'}
+ & $Gcc -std=c11 -Wall -Wextra -Werror -DZDT42_VISION_TARGET -I (Join-Path $project 'Tests/Hiwonder') -I (Join-Path $project 'Core/Inc') (Join-Path $PSScriptRoot 'pickup-test.c') (Join-Path $src 'pickup_cycle.c') -lm -o $exe
+ if($LASTEXITCODE -ne 0){throw 'Pickup compilation failed'}
+ & $exe
+ if($LASTEXITCODE -ne 0){throw 'Pickup sequencing regression failed'}
 }finally{if(Test-Path -LiteralPath $exe){Remove-Item -LiteralPath $exe -Force}}

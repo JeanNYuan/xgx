@@ -12,6 +12,7 @@ volatile uint32_t middle_watch_debug;
 #include "block_vision.h"
 #include "mission.h"
 #include "chassis.h"
+#include "pickup_cycle.h"
 
 static uint32_t stage_started_ms, last_run_ms, frame_baseline;
 static uint32_t heartbeat_ms, session;
@@ -34,6 +35,7 @@ static void Stage(AutoStage next)
 void ControlMode_Release(void)
 {
     /* This is the single cancellation boundary for every automatic owner. */
+    PickupCycle_Cancel();
     RobotCan_ReleaseManualChassis();
     robot_can.vision_enabled = 0U;
     LineFollow_Pause();
@@ -55,6 +57,7 @@ void ControlMode_Init(void)
 
 void ControlMode_Claim(uint32_t owner)
 {
+    PickupCycle_Cancel();
     host_controlled = false;
     Owner(owner);
     Stage(AUTO_IDLE);
@@ -149,6 +152,18 @@ static void StopLine(void)
     LineFollow_Pause();
 }
 
+static void BeginMechanism(bool place)
+{
+    Chassis_Stop();
+    /* Release vision's axis-6 stop owner before sending mechanism commands.
+     * The camera continues streaming; no STOP command is sent to the K230. */
+    BlockVision_SetEnabled(false);
+    if (place ? PickupCycle_StartPlace() : PickupCycle_StartStore())
+        Stage(place ? AUTO_PLACE_BLOCK : AUTO_HOLD_BLOCK);
+    else
+        Fail(5U);
+}
+
 void ControlMode_Update(void)
 {
     const uint32_t now = HAL_GetTick();
@@ -175,7 +190,8 @@ void ControlMode_Update(void)
         Fail(1U);
         return;
     }
-    if (control_mode.stage >= AUTO_APPROACH_BLOCK &&
+    if ((control_mode.stage == AUTO_APPROACH_BLOCK || control_mode.stage == AUTO_ALIGN_BLOCK ||
+         control_mode.stage == AUTO_FOLLOW_RING || control_mode.stage == AUTO_ALIGN_RING) &&
         now - block_vision.last_frame_ms >= ROBOT_VISION_TIMEOUT_MS)
     {
         Fail(3U);
@@ -215,7 +231,10 @@ void ControlMode_Update(void)
                 else
                 {
                     BlockVision_StartAlignment();
-                    Stage(alignment == 1U ? AUTO_ALIGN_BLOCK : AUTO_HOLD_BLOCK);
+                    if (alignment == 1U)
+                        Stage(AUTO_ALIGN_BLOCK);
+                    else
+                        BeginMechanism(false);
                 }
             }
         }
@@ -225,20 +244,33 @@ void ControlMode_Update(void)
         {
             Chassis_Stop();
             BlockVision_StartAlignment();
-            Stage(alignment == 1U ? AUTO_ALIGN_BLOCK : AUTO_HOLD_BLOCK);
+            if (alignment == 1U)
+                Stage(AUTO_ALIGN_BLOCK);
+            else
+                BeginMechanism(false);
         }
         break;
     case AUTO_ALIGN_BLOCK:
         if (alignment == 2U)
         {
             Chassis_Stop();
-            Stage(AUTO_HOLD_BLOCK);
+            BeginMechanism(false);
         }
         break;
     case AUTO_HOLD_BLOCK:
+    case AUTO_PLACE_BLOCK:
         Chassis_Stop();
-        WaitTime(now, ROBOT_ALIGNED_WAIT_MS);
-        if (control_mode.wait_ms == 0U)
+        PickupCycle_Update();
+        control_mode.wait_ms = pickup_cycle.wait_ms;
+        if (pickup_cycle.state == PICKUP_FAULT)
+        {
+            Fail(50U + pickup_cycle.fault);
+        }
+        else if (pickup_cycle.state == PICKUP_DONE && control_mode.stage == AUTO_PLACE_BLOCK)
+        {
+            Stage(AUTO_FINISHED);
+        }
+        else if (pickup_cycle.state == PICKUP_DONE)
         {
             BlockVision_EnableRingWatch(session, 'R');
             (void)LineFollow_SetSpeed(control_mode.cruise_speed);
@@ -252,14 +284,17 @@ void ControlMode_Update(void)
         {
             StopLine();
             BlockVision_StartAlignment();
-            Stage(alignment == 1U ? AUTO_ALIGN_RING : AUTO_FINISHED);
+            if (alignment == 1U)
+                Stage(AUTO_ALIGN_RING);
+            else
+                BeginMechanism(true);
         }
         break;
     case AUTO_ALIGN_RING:
         if (alignment == 2U)
         {
             Chassis_Stop();
-            Stage(AUTO_FINISHED);
+            BeginMechanism(true);
         }
         break;
     case AUTO_FINISHED:
