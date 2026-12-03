@@ -574,7 +574,12 @@ def mid_update(img):
         _tx_rect = None
         _tx_color = '?'
     mid_log("event" if state == 2 else "track", r, state)
-    return color, dx, dy, deg_x100, (state == 2), state
+    # Two-gate scheme (same as stage_ring): state=2 means "entered center band"
+    # -> F407 stops and enters the align loop. aligned=True only when the loop
+    # has driven the block to the exact grab center, so F407's centered gate
+    # does not latch middle_done on the first frame and skip the loop.
+    aligned = (abs(dx) <= 6 and abs(dy) <= 8)
+    return color, dx, dy, deg_x100, aligned, state
 
 
 def stage_pickup(img):

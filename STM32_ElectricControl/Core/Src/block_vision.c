@@ -14,6 +14,7 @@ static uint8_t rx_byte;
 static volatile uint8_t ring[256],head,tail;
 static char line[96];static unsigned size;
 static uint32_t errors_seen,processed,last_gantry_ms,last_phase_tx;
+static uint32_t align_lost_ms;   /* when the align target disappeared */
 static uint32_t session_id;
 static uint8_t expected_phase,target,aligned_count,aligned_color;
 static bool enabled,actuate=true,simulated,grab_latched,axis_stopped,phase_seen,middle_approach,middle_align,middle_done;
@@ -57,6 +58,7 @@ void BlockVision_UartError(UART_HandleTypeDef *uart){if(uart==vision_uart)++bloc
 static void Configure(bool on,uint8_t phase,uint8_t color,bool move,bool injected)
 {
  enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;middle_align=false;middle_done=false;ring_watch=false;
+ align_lost_ms=0;
  processed=block_vision.frames;size=0;tail=head;errors_seen=block_vision.rx_errors;block_vision.aligned=0;block_vision.phase=1;block_vision.vision_phase=phase;block_vision.color='?';last_phase_tx=HAL_GetTick()-500U;Chassis_Stop();
  if(!on&&vision_uart&&!injected)(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)"$STOP\n",6,5);
 }
@@ -132,7 +134,17 @@ void BlockVision_Update(void)
   processed=block_vision.frames;   /* 本帧只用于停车，下一帧起进入闭环 */
   return;
  }
- if(!valid||grab_latched){if(actuate){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);}return;}
+ if(!valid||grab_latched){
+  if(!actuate)return;
+  if(middle_align&&!grab_latched&&valid==false){
+   /* Align target left the frame (block slid past at 120mm/s): reverse slowly
+      until it comes back into view, then the dx/dy loop takes over. */
+   if(align_lost_ms==0U)align_lost_ms=now;
+   if(now-align_lost_ms>=150U){const ChassisVelocity back={-40.0f,0.0f,0.0f};(void)Chassis_SetVelocity(&back);}
+  }else{Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);}
+  return;
+ }
+ align_lost_ms=0;
  if(!actuate)return;
  float vx=abs(block_vision.dx)>6?-(float)block_vision.dx*0.8f:0;if(vx>80)vx=80;if(vx< -80)vx= -80;
  const ChassisVelocity velocity={vx,0,0};(void)Chassis_SetVelocity(&velocity);
