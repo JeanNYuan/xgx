@@ -346,6 +346,10 @@ def pick_block(img):
 
 
 def main():
+    # ★ locked_color / align_cnt 在本函数里会被赋值，必须声明 global，
+    #   否则 Python 把它们当局部变量：AUTO_RUN 一进取料分支，
+    #   第一帧读 locked_color 就抛 NameError，程序直接退出、屏幕不亮。
+    global locked_color, align_cnt
     init()
     last_send = 0
     clock = time.clock()
