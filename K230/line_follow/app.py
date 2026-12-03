@@ -103,10 +103,10 @@ ERROR_SMOOTH_NUM = 100   # 100% =
 ERROR_SMOOTH_DEN = 100
 
 # ----  F407 ----
-# ABANDON cross detection (user request 2026-12-03): IGNORE_CROSS=True.
-# Line following is a pure revert of the working version; no $CROSS, no
-# flags.bit0. We still compute line_straight and report it on flags.bit2 so
-# F407 can detect "curve finished -> straight" to trigger slow-down + camera.
+# ABANDON cross detection AND straight detection (user request 2026-12-03).
+# IGNORE_CROSS=True: no $CROSS, no flags.bit0, no flags.bit2 straight flag.
+# Pure line following only; red ring scanning is done by the other K230 board
+# while this board keeps following the line (car stops when ring is centered).
 IGNORE_CROSS         = True
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
@@ -166,15 +166,6 @@ SCAN_X_STEP = 5
 MAX_LINE_JUMP_PX = 120
 LINE_REACQUIRE_FRAMES = 3   # N
 LINE_COAST_MAX_FRAMES = 6   # NNone
-# 3  center_x ()
-#    ROI 
-LINE_STRAIGHT_MAX_DRIFT_PX = 40
-# A straight needs BOTH a near-vertical line AND small error. Mid-arc the car
-# can be tangent (line looks vertical) but error is large -> refused as straight.
-STRAIGHT_MAX_ERR_PX = 120
-# The straightness scan runs on a tall ROI: far rows have a thin line, so
-# require only 2 samples (10px) to count a row as having the line.
-STRAIGHT_MIN_LINE_POINTS = 2
 _last_line_x = None         # 
 _reacquire_count = 0        # 
 _reacquire_candidate = None # 
@@ -186,8 +177,6 @@ MIN_LINE_POINTS = 5
 #   ROI 
 #    ROI + LINE_SPACE 
 LINE_ROI_BASE = (60, 400, 520, 80)
-# STRAIGHTNESS ROI: taller vertical span so a curve shows clear x drift.
-STRAIGHT_ROI_BASE = (60, 150, 520, 330)
 #  ROI (270,20,100,100) 
 #    has_horizontal_line  False
 #   ""
@@ -633,78 +622,6 @@ def get_vertical_line_position_from_gray(img, roi, layout):
     return center_sum // weight_sum
 
 
-def get_line_centers_per_row(img, roi, layout):
-    """Sample line center x over a TALL vertical span for straightness test.
-
-    Bottom-only 3 rows are too close (a curve still looks vertical there).
-    Sample 6 rows spread across most of the image height so a curve shows
-    clear horizontal drift, while a straight shows nearly constant x.
-    """
-    x, y, w, h = roi
-    # spread scan rows across the full ROI height (not just bottom)
-    scan_ys = [
-        y + h * 1 // 6, y + h * 2 // 6, y + h * 3 // 6,
-        y + h * 4 // 6, y + h * 5 // 6, y + h * 6 // 6 - 1,
-    ]
-    x_end = x + w
-    centers = []
-
-    for yy in scan_ys:
-        if yy < 0:
-            yy = 0
-        in_run = False
-        run_start = 0
-        run_count = 0
-        best_start = 0
-        best_count = 0
-
-        for xx in range(x, x_end, SCAN_X_STEP):
-            if layout == 0:
-                r = int(img[0, yy, xx])
-                g = int(img[1, yy, xx])
-                b = int(img[2, yy, xx])
-            else:
-                r = int(img[yy, xx, 0])
-                g = int(img[yy, xx, 1])
-                b = int(img[yy, xx, 2])
-            gray = (r + (g << 1) + b) >> 2
-
-            if gray < BLACK_GRAY_THRESHOLD:
-                if not in_run:
-                    in_run = True
-                    run_start = xx
-                    run_count = 1
-                else:
-                    run_count += 1
-            else:
-                if in_run:
-                    if run_count > best_count:
-                        best_count = run_count
-                        best_start = run_start
-                in_run = False
-                run_count = 0
-
-        if in_run and run_count > best_count:
-            best_count = run_count
-            best_start = run_start
-
-        if best_count >= STRAIGHT_MIN_LINE_POINTS:
-            centers.append(best_start + (best_count * SCAN_X_STEP) // 2)
-        else:
-            centers.append(None)
-
-    return centers
-
-
-def is_line_near_vertical(centers):
-    """Straight: horizontal drift across the tall span is small. Relaxed:
-    only require >=3 of 6 rows (line may fade far away, PC/lighting)."""
-    valid = [c for c in centers if c is not None]
-    if len(valid) < 3:
-        return False
-    return max(valid) - min(valid) <= LINE_STRAIGHT_MAX_DRIFT_PX
-
-
 def get_horizontal_bands(img, roi, layout, line_x=None):
     """ HLINE_MAX_BANDS 
 
@@ -937,7 +854,6 @@ def get_line_state(img, cam_w, cam_h, layout):
     sy = cam_h / BASE_HEIGHT
 
     line_roi = limit_roi(scale_roi(LINE_ROI_BASE, sx, sy), cam_w, cam_h)
-    straight_roi = limit_roi(scale_roi(STRAIGHT_ROI_BASE, sx, sy), cam_w, cam_h)
     horizontal_roi = limit_roi(scale_roi(HORIZONTAL_ROI_BASE, sx, sy), cam_w, cam_h)
 
     line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
@@ -985,22 +901,13 @@ def get_line_state(img, cam_w, cam_h, layout):
         hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
-    # line near vertical AND error small.
-    # A curve mid-arc can still look vertical (car tangent) but error is large,
-    # so require |error| small too -- this refuses "half-way through an arc".
-    line_centers = get_line_centers_per_row(img, straight_roi, layout)
-    line_straight = is_line_near_vertical(line_centers)
-
     place = 1 if line_x is None else 0
     error = None if line_x is None else int((line_x - CALIB_CENTER_BASE * sx) / sx)
-    if error is None or abs(error) > STRAIGHT_MAX_ERR_PX:
-        line_straight = False
 
     return {
         "line_x": line_x,
         "error": error,
         "place": place,
-        "line_straight": line_straight,
         "horizontal_line_y": horizontal_line_y,
         "hline_best": _hline_best_count,
         "hline_bands": hline_bands,
@@ -1377,8 +1284,7 @@ def run_refcar(pl, uart, proto):
             #    ROI 
             #   3  center_x  <= 
             line_valid = (line_state["line_x"] is not None and
-                          line_state["place"] == 0 and
-                          line_state["line_straight"])
+                          line_state["place"] == 0)
             has_horizontal_line = update_hline_tracker(
                 line_state["hline_bands"], now_ms, line_valid)
 
@@ -1525,10 +1431,8 @@ def run_refcar(pl, uart, proto):
             elif smooth_error_px < -ERROR_PX_MAX:
                 smooth_error_px = -ERROR_PX_MAX
             latest_error_px = int(smooth_error_px)
-            # flags: bit0=cross(always 0 now), bit1=lost, bit2=straight
+            # flags: bit0=cross(always 0 now), bit1=lost. No straight flag.
             latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
-            if line_state["line_straight"]:
-                latest_flags |= 4
 
             # SD /
             # 6 steer  error_px
@@ -1539,7 +1443,7 @@ def run_refcar(pl, uart, proto):
                       current_fit_error, line_state["hline_best"],
                       line_state["hline_count"],
                       _hline_selected["seen"] if _hline_selected else 0,
-                      1 if line_state["line_straight"] else 0,
+                      0,
                       _hline_selected["thick"] if _hline_selected else 0,
                       cd_left)
 
