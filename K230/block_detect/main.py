@@ -56,6 +56,13 @@ MID_SAME_PX    = 55      # 同一物块颜色跳变时的位置容差，超过�
 MID_HOLD_N     = 3       # 第二块对准连续 N 帧才置 aligned
 MID_TARGET_NO  = 2       # 第 2 次真实经过 = 中间那块
 
+# ---- 上电调试日志：落盘 SD 卡，拔卡即可看第二块跟踪为什么没停 ----
+# 每 200ms 一行状态；锁定第二块 / 上报对准(state=2) 时立即写事件行。
+MID_LOG_ENABLE = True
+MID_LOG_MS     = 200
+MID_LOG_PATH   = "/sdcard/mid_debug.log"
+_mid_log_last  = 0
+
 # ---- 放料圆环模式（$MODE,RING 进入，$TARGET,<色> 选环）----
 # 图纸上 3 个固定【彩色】虚线多层圆环 = 放置点：红环放红块、黄环放黄块、
 # 蓝环放蓝块——颜色即身份，电控用 $TARGET,<R/Y/B> 指定当前要放的环。
@@ -371,6 +378,30 @@ def pick_block(img):
     return best
 
 
+def mid_log(tag, r, state):
+    """把第二块跟踪状态落盘到 SD 卡（失败不影响主流程）。"""
+    global _mid_log_last
+    if not MID_LOG_ENABLE:
+        return
+    now = time.ticks_ms()
+    if tag != "event" and time.ticks_diff(now, _mid_log_last) < MID_LOG_MS:
+        return
+    _mid_log_last = now
+    if r is None:
+        key, cx, cy = '?', -1, -1
+    else:
+        cx, cy, key = r[0], r[1], r[2]
+    ep = mid_episode
+    epf = ep['frames'] if ep is not None else 0
+    try:
+        with open(MID_LOG_PATH, "a") as f:
+            f.write("%d %s seen=%d lock=%d color=%s raw=%s cx=%d cy=%d epf=%d align=%d state=%d\n"
+                    % (now, tag, mid_blocks_seen, 1 if mid_locked else 0,
+                       mid_color, key, cx, cy, epf, mid_align_cnt, state))
+    except Exception:
+        pass
+
+
 def mid_majority(votes):
     """颜色投票去抖：一帧识别错色不影响最终颜色。"""
     best, best_n = '?', -1
@@ -393,6 +424,7 @@ def mid_maybe_count(ep):
         mid_color = mid_majority(ep['votes'])
         print(">>> MID 锁定第 %d 块 color=%s frames=%d"
               % (mid_blocks_seen, mid_color, ep['frames']))
+        mid_log("event", None, 0)   # 锁定事件立即落盘
 
 
 def mid_update(img):
@@ -432,6 +464,7 @@ def mid_update(img):
 
     if not mid_locked or mid_episode is None:
         mid_align_cnt = 0
+        mid_log("idle", r, 8)
         return '?', 0, 0, 0, False, 8
 
     ep = mid_episode
@@ -451,6 +484,7 @@ def mid_update(img):
         mid_align_cnt = 0
         state = 1 if r is not None else 8
     dy = -dy      # 6号电机方向反，沿用 V3 约定
+    mid_log("event" if state == 2 else "track", r, state)
     return color, dx, dy, deg_x100, (state == 2), state
 
 
