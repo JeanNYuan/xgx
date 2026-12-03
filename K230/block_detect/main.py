@@ -325,6 +325,7 @@ mid_align_cnt  = 0       # 第二块对准连续帧
 _tx_rect = None          # (x, y, w, h) of the reported target
 _tx_color = '?'          # color char actually reported to F407
 _ring_dbg_last = 0      # ring-stage diagnostic throttle
+_ring_start_ms = 0      # ring stage start time; ignore red for first 2s
 
 
 def reset_session(session):
@@ -350,7 +351,7 @@ def reset_session(session):
 def handle_rx():
     """接收 V3 $PHASE,<session>,<phase>,<target> 与 $STOP；兼容旧指令忽略。"""
     global rx_buf, SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
-    global MIDDLE_TRACK
+    global MIDDLE_TRACK, _ring_start_ms
     try:
         data = uart.read()
     except Exception:
@@ -387,6 +388,8 @@ def handle_rx():
                 TARGET = tg
             ACTIVE = True
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
+            if ph >= 4:
+                _ring_start_ms = time.ticks_ms()   # grace period: let pickup block leave
             try:
                 with open(MID_LOG_PATH, "a") as f:
                     f.write("%d PHASE_RX sid=%d ph=%d tg=%s mid=%d\n"
@@ -480,6 +483,11 @@ def mid_update(img):
     global _tx_rect, _tx_color
     now = time.ticks_ms()
     r = find_rightmost_block(img)
+    # Once the 2nd block is locked, only a blob of THAT color may drive the
+    # aim. A different-colored block (e.g. red) entering the frame must not
+    # replace it in the episode, otherwise the car aims at the wrong block.
+    if mid_locked and r is not None and mid_color != '?' and r[2] != mid_color:
+        r = None
 
     if r is not None:
         cx, cy, key, blob = r
@@ -559,7 +567,7 @@ def main():
     #   否则 Python 把它们当局部变量：AUTO_RUN 一进取料分支，
     #   第一帧读 locked_color 就抛 NameError，程序直接退出、屏幕不亮。
     global locked_color, align_cnt
-    global _tx_rect, _tx_color, _ring_dbg_last
+    global _tx_rect, _tx_color, _ring_dbg_last, _ring_start_ms
     init()
     last_send = 0
     clock = time.clock()
@@ -618,7 +626,11 @@ def main():
                 # 红色物块 == 红色圆环，位置一样当放置点上报。
                 if TARGET in "RGB":
                     rings = find_rings(img, TARGET)
-                    if rings:
+                    # Grace period after switching to ring mode: ignore red
+                    # for 2s so the pickup block in front of the camera is not
+                    # mistaken for the drop ring while the car drives away.
+                    ring_ready = time.ticks_diff(time.ticks_ms(), _ring_start_ms) >= 2000
+                    if rings and ring_ready:
                         rx, ry, r_est = rings[-1]   # 最右的未放置环
                         _tx_rect = (int(rx - r_est), int(ry - r_est),
                                     int(r_est * 2), int(r_est * 2))
@@ -632,7 +644,7 @@ def main():
                     else:
                         # fallback: any red target (dashed ring blurred into a
                         # patch at speed) is valid; use its centroid as center.
-                        blk = find_color_loose(img, TARGET)
+                        blk = find_color_loose(img, TARGET) if ring_ready else None
                         if blk is not None:
                             rx, ry = blk[0], blk[1]
                             _tx_rect = blk[4].rect()
