@@ -318,10 +318,10 @@ int main(void)
             middle_align_done_ms = now;
             Chassis_Stop();
         }
-        /* 停满 5 秒：关物块视觉，恢复全速 360 巡线。 */
+        /* 停满 5 秒：恢复全速 360 巡线，物块视觉不关（继续找红环）。
+           不调 BlockVision_SetEnabled(false)——那会发 $STOP 让物块卡停止识别上报。 */
         if (middle_align_done_ms && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
         {
-            BlockVision_SetEnabled(false);
             (void)LineFollow_SetSpeed(360.0f);   /* ★恢复全速，别停在 120 */
             LineFollow_Start();
             robot_can.vision_enabled = 1U;

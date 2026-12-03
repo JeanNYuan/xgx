@@ -296,13 +296,12 @@ mid_blocks_seen = 0      # 已经确认的真实物块经过次数
 mid_locked     = False   # 是否已锁定第二块
 mid_color      = '?'     # 第二块颜色（投票结果）
 mid_align_cnt  = 0       # 第二块对准连续帧
-mid_pickup_done = False  # latch: second block has been centered once; red block now = red ring
 
 
 def reset_session(session):
     """新会话：清理识别/排除/对准状态；同会话重复 PHASE 不得调用。"""
     global SESSION, PHASE, TARGET, ACTIVE, taken, locked_color, align_cnt
-    global MIDDLE_TRACK, mid_episode, mid_blocks_seen, mid_locked, mid_color, mid_align_cnt, mid_pickup_done
+    global MIDDLE_TRACK, mid_episode, mid_blocks_seen, mid_locked, mid_color, mid_align_cnt
     SESSION = session
     PHASE = 0
     TARGET = '?'
@@ -316,7 +315,6 @@ def reset_session(session):
     mid_locked = False
     mid_color = '?'
     mid_align_cnt = 0
-    mid_pickup_done = False
     print(">>> 物块板新会话 session=%d，状态已清零" % session)
 
 
@@ -362,9 +360,10 @@ def handle_rx():
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
-            # V3: STOP 只暂停输出，保留会话/排除/对准，供同会话恢复
-            ACTIVE = False
-            print(">>> STOP 暂停输出（保留 session=%d 状态）" % SESSION)
+            # Ignore STOP for output: keep detecting/reporting so the red
+            # ring is still seen after the pickup stage. Only the underlying
+            # session state is kept; STOP no longer freezes the loop.
+            print(">>> STOP ignored - keep detecting for red ring")
 
 
 def pick_block(img):
@@ -441,15 +440,11 @@ def mid_maybe_count(ep):
 
 def mid_update(img):
     """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
-    global mid_episode, mid_locked, mid_color, mid_align_cnt, mid_pickup_done
+    global mid_episode, mid_locked, mid_color, mid_align_cnt
     now = time.ticks_ms()
-    # Compatibility: after the blue middle block has been centered once
-    # (mid_pickup_done latched), a red block / red ring at the grab
-    # center is treated as the red drop-ring target. Report red state=2 so
-    # F407 stops even when $PHASE,4,R never arrives and MIDDLE_TRACK stays on.
-    red = None
-    if mid_pickup_done:
-        red = find_color(img, 'R')
+    # Red block == red ring. Any red target at the grab center is reported as
+    # red state=2 immediately, no phase / latch flag needed.
+    red = find_color(img, 'R')
     if red is not None:
         rx, ry = red[0], red[1]
         rdx = int(rx - GRAB_X)
@@ -514,7 +509,6 @@ def mid_update(img):
     on = (abs(dx) <= MID_CROSS_BAND)
     if on:
         mid_align_cnt += 1
-        mid_pickup_done = True   # latch: pickup finished, now red block = red ring
         state = 2          # 立即上报；F407 收到即停车，物块此时正在中心
     else:
         mid_align_cnt = 0
