@@ -358,12 +358,6 @@ def handle_rx():
                 TARGET = tg
             ACTIVE = True
             MIDDLE_TRACK = False   # 上位机正式接管，退出上电第二块跟踪
-            try:
-                with open(MID_LOG_PATH, "a") as f:
-                    f.write("%d PHASE_RECV session=%d phase=%d target=%s\n"
-                            % (time.ticks_ms(), SESSION, PHASE, TARGET))
-            except Exception:
-                pass
             print(">>> PHASE session=%d phase=%d target=%s" % (SESSION, PHASE, TARGET))
         elif line == "$STOP":
             # Ignore STOP for output: keep detecting/reporting so the red
@@ -448,17 +442,6 @@ def mid_update(img):
     """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
     global mid_episode, mid_locked, mid_color, mid_align_cnt
     now = time.ticks_ms()
-    # Red block == red ring. Any red target at the grab center is reported as
-    # red state=2 immediately, no phase / latch flag needed.
-    red = find_color(img, 'R')
-    if red is not None:
-        rx, ry = red[0], red[1]
-        rdx = int(rx - GRAB_X)
-        rdy = int(ry - GRAB_Y)
-        if abs(rdx) <= MID_CROSS_BAND and abs(rdy) <= DY_TOL_PX * 3:
-            rdy = -rdy      # 6号电机方向反，与 V3 约定一致
-            mid_log("RED_RING", (rx, ry, 'R', red[4]), 2)
-            return 'R', rdx, rdy, 0, True, 2
     r = find_rightmost_block(img)
 
     if r is not None:
@@ -556,34 +539,72 @@ def main():
         state = 8
         on_target = False
 
-        # ---- Pickup stage (PHASE<=3): watch the blue middle block.
-        # Ring stage (PHASE>=4): watch ONLY the red ring/block, no blue fallback.
-        if PHASE >= 4:
-            red = find_color(img, 'R')
-            if red is not None:
-                color = 'R'
-                dx = int(red[0] - GRAB_X)
-                dy = int(red[1] - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                deg_x100 = int(deg * 100)
-                state = 2 if abs(dx) <= MID_CROSS_BAND else 1
-                if state == 2:
-                    mid_log("RED_RING", (red[0], red[1], 'R', red[4]), 2)
-            else:
-                state = 8
+        if MIDDLE_TRACK:
+            # ---- 上电调试：只上报第二块（中间块），第一块仅用于计数 ----
+            color, dx, dy, deg_x100, aligned, state = mid_update(img)
+            deg = deg_x100 / 100.0
+            on_target = (state == 1 or state == 2)
         else:
-            blk = find_color(img, 'B')
-            if blk is not None:
-                color = 'B'
-                dx = int(blk[0] - GRAB_X)
-                dy = int(blk[1] - GRAB_Y)
-                deg = math.degrees(math.atan(dx / F_PX))
-                deg_x100 = int(deg * 100)
-                state = 2 if abs(dx) <= MID_CROSS_BAND else 1
+            if PHASE <= 3:
+                # ---- 取料：找最靠右的未取物块；锁定后不跳色 ----
+                r = pick_block(img)
+                if r is not None:
+                    cx, cy, key, blob = r
+                    if locked_color is not None and key != locked_color:
+                        r = None   # 目标短暂丢失，优先等原目标回来，不换色冒充对准
+                if r is not None:
+                    cx, cy, key, blob = r
+                    if locked_color is None:
+                        locked_color = key
+                    color = key
+                    dx = int(cx - GRAB_X)
+                    dy = int(cy - GRAB_Y)
+                    deg = math.degrees(math.atan(dx / F_PX))
+                    deg_x100 = int(deg * 100)
+                    on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
             else:
-                state = 8
-        dy = -dy      # 6号电机方向反，与 V3 约定一致
-        aligned = (state == 2)
+                # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
+                # 兼容：环若画得细/断续导致 find_rings 找不到，就回退找同色实心块，
+                # 红色物块 == 红色圆环，位置一样当放置点上报。
+                if TARGET in "RGB":
+                    rings = find_rings(img, TARGET)
+                    if rings:
+                        rx, ry, _ = rings[-1]   # 最右的未放置环
+                        color = TARGET
+                        dx = int(rx - GRAB_X)
+                        dy = int(ry - GRAB_Y)
+                        deg = math.degrees(math.atan(dx / F_PX))
+                        deg_x100 = int(deg * 100)
+                        on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+                    else:
+                        # fallback: solid block of TARGET color is also a valid ring center
+                        blk = find_color(img, TARGET)
+                        if blk is not None:
+                            rx, ry = blk[0], blk[1]
+                            color = TARGET
+                            dx = int(rx - GRAB_X)
+                            dy = int(ry - GRAB_Y)
+                            deg = math.degrees(math.atan(dx / F_PX))
+                            deg_x100 = int(deg * 100)
+                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+
+            # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
+            dy = -dy
+
+            # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
+            hold_n = ALIGN_HOLD_N if PHASE <= 3 else RING_HOLD_N
+            if on_target:
+                align_cnt += 1
+                if align_cnt >= hold_n:
+                    state = 2       # 已对准
+                else:
+                    state = 1       # 跟踪中
+            else:
+                align_cnt = 0
+                state = 8           # 丢失
+                color = '?'
+                dx = dy = deg_x100 = 0
+            aligned = (state == 2)
 
         # 取料对准且尚未被取走时，记录本阶段锁定的颜色（下一 PHASE 到达后由 handle_rx 清 locked_color，
         # 这里把它加入 taken 的时刻放在 PHASE 推进时，见 handle_rx 中 PHASE 变化分支）
