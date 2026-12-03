@@ -38,9 +38,12 @@ static const Step boot_steps[] = {
 /* Confirmed pickup steps only. The tray descent height is not calibrated:
  * finish by holding the block, never release or resume line following here. */
 static const Step store_steps[] = {
-    {HEIGHT, PICKUP_DOWN_PULSES, 1500, 0},  {TURNTABLE, 100, 0, 500},
-    {GRIP, GRIPPER_CLOSE_US, 0, 20},        {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
-    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, 5, 0}, {EXTENSION, PICKUP_TRAY_EXTENSION_PULSES, 350, 0},
+    {HEIGHT, PICKUP_DOWN_PULSES, 1500, 0},
+    {TURNTABLE, 100, 0, 500},
+    {GRIP, GRIPPER_CLOSE_US, 0, 20},
+    {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
+    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, PICKUP_TRAY_GIMBAL_SPEED_RAD_S, 0},
+    {EXTENSION, PICKUP_TRAY_EXTENSION_PULSES, 350, 0},
 };
 /* Return the same tray slot to 100 degrees. Retrieve at the height at which
  * it was stored, then restore the measured ring pose before lowering. Never
@@ -48,7 +51,7 @@ static const Step store_steps[] = {
 static const Step place_steps[] = {
     {HEIGHT, 0, 1500, 0},
     {TURNTABLE, 100, 0, 500},
-    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, 5, 0},
+    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, PICKUP_TRAY_GIMBAL_SPEED_RAD_S, 0},
     {EXTENSION, PICKUP_TRAY_EXTENSION_PULSES, 350, 0},
     {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
     {GRIP, GRIPPER_CLOSE_US, 0, 20},

@@ -40,7 +40,7 @@ bool Zdt42_Request(Zdt42Action action,uint8_t id,int32_t speed,int32_t target,ui
 }
 bool Dm4310_Enable(void){dm4310.state=1;return true;}
 bool Dm4310_SetPosition(float q,float speed)
-{assert(q>=-5&&q<=-1&&speed==5);commands++;dm4310.position_rad=q;return true;}
+{assert(q>=-5&&q<=-1&&(speed==5||speed==2));commands++;dm4310.position_rad=q;return true;}
 bool Dm4310_Hold(void){stops++;return true;}
 bool Dm4310_Disable(void){stops++;return true;}
 int32_t HiwonderServo_Request(HiwonderAction a,uint32_t id,uint32_t position,uint32_t duration)
@@ -78,9 +78,9 @@ static void finish_cycle(void)
         assert(pickup_cycle.state!=PICKUP_FAULT);
         if(pickup_cycle.wait_ms)
         {
-            assert(pickup_cycle.wait_ms==5000);
+            assert(pickup_cycle.wait_ms==2000);
             uint32_t previous=commands,step=pickup_cycle.step;
-            poll(4999);assert(commands==previous&&pickup_cycle.step==step&&pickup_cycle.wait_ms==1);
+            poll(1999);assert(commands==previous&&pickup_cycle.step==step&&pickup_cycle.wait_ms==1);
             poll(1);
         }
     }
@@ -94,9 +94,9 @@ int main(void)
     assert(!PickupCycle_StartPlace());assert(PickupCycle_StartStore());
     finish_cycle();assert(pickup_cycle.state==PICKUP_WAIT_TRAY_HEIGHT&&pickup_cycle.inventory==2);
     assert(commands==8&&pulse_count==2&&pulses[1]==1600);
-    assert(fabsf(dm4310.position_rad+4.0f)<0.001f);
-    assert(fabsf(zdt42_status[5].position_deg-500*360.0f/3200.0f)<0.01f);
-    assert(fabsf(zdt42_status[4].position_deg-13000*360.0f/3200.0f)<0.01f);
+    assert(fabsf(dm4310.position_rad+4.2f)<0.001f);
+    assert(fabsf(zdt42_status[5].position_deg-(-2100)*360.0f/3200.0f)<0.01f);
+    assert(fabsf(zdt42_status[4].position_deg-2000*360.0f/3200.0f)<0.01f);
     poll(20000);assert(commands==8&&gripper.pulse_us==1600);
     assert(!PickupCycle_StartPlace());PickupCycle_Cancel();assert(stops>0);
     reset();assert(PickupCycle_StartStore());poll(20);poll(500);poll(500);
@@ -107,5 +107,5 @@ int main(void)
     reset();simulate_motion=false;assert(PickupCycle_StartStore());
     for(unsigned i=0;i<1500&&pickup_cycle.state!=PICKUP_FAULT;i++)poll(20);
     assert(pickup_cycle.state==PICKUP_FAULT&&pickup_cycle.fault==5);
-    puts("PASS: boot -1.63/open, confirmed pickup sequence, tray -4/500, 5s gaps, hold closed at uncalibrated tray height, cancel and faults");
+    puts("PASS: boot -1.63/open, confirmed pickup sequence, tray -4.2/-2100, lift 2000, 2s gaps, hold closed at uncalibrated tray height, cancel and faults");
 }

@@ -30,7 +30,7 @@ async function select(mode){
   request={mode,revision:controlSnapshot.revision,accepted:false};waiting=request;refreshButtons();
   await send(32,{controlMode:mode,controlSpeed:speed,controlCruise:cruise});
   if(waiting!==request)return;request.accepted=true;
-  notify(mode===0?"停车和手动接管指令已接受，等待模式回读":mode===1?"仅循迹指令已接受，不进入物块/红环流程":"视觉自动流程已启动：开机云台−1.63 / 张爪→对准中间物块→抓起→转向托盘−4 / 伸长轴500→保持夹紧停车，等待托盘高度标定；每步间隔5秒");
+  notify(mode===0?"停车和手动接管指令已接受，等待模式回读":mode===1?"仅循迹指令已接受，不进入物块/红环流程":"视觉自动流程已启动：开机云台−1.63 / 张爪→对准中间物块→抓起→抬升2000→转向托盘−4.2 / 伸长轴−2100→保持夹紧停车，等待托盘高度标定；每步间隔2秒");
   receive();if(waiting)timer=setTimeout(()=>{waiting=null;notify("模式回读未确认，请检查连接和设备状态",true);refreshButtons();},2500);
  }catch(e){if(request&&waiting!==request)return;reset();notify(e.message,true);refreshButtons();}
 }
