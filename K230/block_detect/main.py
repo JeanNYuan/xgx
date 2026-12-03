@@ -482,12 +482,15 @@ def mid_update(img):
     global mid_episode, mid_locked, mid_color, mid_align_cnt
     global _tx_rect, _tx_color
     now = time.ticks_ms()
-    r = find_rightmost_block(img)
-    # Once the 2nd block is locked, only a blob of THAT color may drive the
-    # aim. A different-colored block (e.g. red) entering the frame must not
-    # replace it in the episode, otherwise the car aims at the wrong block.
-    if mid_locked and r is not None and mid_color != '?' and r[2] != mid_color:
-        r = None
+    # After locking the 2nd block, track THAT COLOR directly. find_rightmost_block
+    # always picks the rightmost blob of any color, so a red block entering on
+    # the right used to steal the target and the locked blue block (visible in
+    # frame) was reported as lost (raw=? state=8) -> car never stopped.
+    if mid_locked and mid_color != '?':
+        blk = find_color(img, mid_color)
+        r = (blk[0], blk[1], blk[2], blk[4]) if blk is not None else None
+    else:
+        r = find_rightmost_block(img)
 
     if r is not None:
         cx, cy, key, blob = r
