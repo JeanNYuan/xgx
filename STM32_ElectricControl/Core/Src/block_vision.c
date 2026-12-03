@@ -114,11 +114,10 @@ void BlockVision_Update(void)
  /* 第二块进入中心带(state=2)：先停车，然后切到“自动对准”阶段，
     复用任务系统原有的 dx->底盘前后、dy->6号龙门架闭环把物块精确到抓取位。
     K230 已做中心带确认，这里停车不等 F407 计数，避免走过头。 */
- /* ring_watch: K230 reports state=2 even when the ring just sweeps through
-    the center band once; that frame must not latch middle_done and freeze
-    the chassis. Require the ring to really be near the grab center. */
- if(middle_approach&&(phase_seen&&block_vision.state==2U&&Color(block_vision.color))
-    &&(!ring_watch||(abs(block_vision.dx)<=60&&abs(block_vision.dy)<=30))){
+ /* ring_watch: stop as soon as K230 reports the red ring (state=2). K230
+    already applies the 2s grace period so the pickup block is not mistaken
+    for the ring; do not gate on dx/dy here, the ring flashes by at 360mm/s. */
+ if(middle_approach&&(phase_seen&&block_vision.state==2U&&Color(block_vision.color))){
   robot_can.vision_enabled=0U;
   Chassis_Stop();
   block_vision.phase=1U;        /* 1=对位中：停车后开始自动对准 */

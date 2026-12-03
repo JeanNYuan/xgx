@@ -325,7 +325,7 @@ mid_align_cnt  = 0       # 第二块对准连续帧
 _tx_rect = None          # (x, y, w, h) of the reported target
 _tx_color = '?'          # color char actually reported to F407
 _ring_dbg_last = 0      # ring-stage diagnostic throttle
-_ring_start_ms = 0      # ring stage start time; ignore red for first 2s
+_ring_start_ms = 0      # ring stage start time; ignore red for first 1s
 
 
 def reset_session(session):
@@ -640,9 +640,9 @@ def main():
                 if TARGET in "RGB":
                     rings = find_rings(img, TARGET)
                     # Grace period after switching to ring mode: ignore red
-                    # for 2s so the pickup block in front of the camera is not
+                    # for 1s so the pickup block in front of the camera is not
                     # mistaken for the drop ring while the car drives away.
-                    ring_ready = time.ticks_diff(time.ticks_ms(), _ring_start_ms) >= 2000
+                    ring_ready = time.ticks_diff(time.ticks_ms(), _ring_start_ms) >= 1000
                     if rings and ring_ready:
                         rx, ry, r_est = rings[-1]   # 最右的未放置环
                         _tx_rect = (int(rx - r_est), int(ry - r_est),
@@ -670,7 +670,10 @@ def main():
                             on_target = (abs(deg_x100) <= 2500 and abs(dx) <= 60 and abs(dy) <= 30)
 
             _ring_dbg_ms = time.ticks_ms()
-            if PHASE >= 4 and time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500:
+            # Log every frame while a red target is visible (short flash at
+            # 360mm/s); throttle only when nothing is found.
+            if PHASE >= 4 and (color == TARGET or
+                               time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500):
                 _ring_dbg_last = _ring_dbg_ms
                 try:
                     with open(MID_LOG_PATH, "a") as f:
@@ -682,8 +685,13 @@ def main():
             # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
             dy = -dy
 
-            # ---- 对准计数：取料 3 帧 / 放料 4 帧；失准立即清零 ----
-            hold_n = ALIGN_HOLD_N if PHASE <= 3 else 2   # ring: dynamic pass, 2 frames
+            # ---- 对准计数：ring stage stops on sight (no position gate) ----
+            if PHASE >= 4:
+                # Red ring flashes by at 360mm/s; stop as soon as it is seen.
+                on_target = (color == TARGET)
+                hold_n = 1
+            else:
+                hold_n = ALIGN_HOLD_N
             if on_target:
                 align_cnt += 1
                 if align_cnt >= hold_n:
