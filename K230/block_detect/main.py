@@ -253,7 +253,8 @@ def find_rings(img, key):
     return rings
 
 
-def draw_debug(img, slots, order, dx, dy, deg, aligned):
+def draw_debug(img, slots, order, dx, dy, deg, aligned, tx_rect=None,
+               tx_color='?', state=8):
     for i, sx in enumerate(SLOT_X):
         img.draw_line(sx, 40, sx, 200, color=(0, 255, 255), thickness=1)
     for i, (key, cx, cy, blob) in slots.items():
@@ -261,10 +262,18 @@ def draw_debug(img, slots, order, dx, dy, deg, aligned):
         img.draw_string(blob.x(), blob.y() - 14, key, color=(255, 255, 255), scale=1.5)
         if i == GRAB_SLOT:
             img.draw_rectangle(blob.rect(), color=(255, 0, 255), thickness=2)
+    # TX box: the exact target reported in the $P frame (no more split
+    # between what is drawn and what is transmitted).
+    if tx_rect is not None:
+        img.draw_rectangle(tx_rect, color=(255, 255, 0), thickness=3)
+        img.draw_string(tx_rect[0], max(tx_rect[1] - 14, 0), "TX" + tx_color,
+                        color=(255, 255, 0), scale=1.5)
     img.draw_cross(GRAB_X, GRAB_Y, color=(255, 0, 0), size=12, thickness=2)
     img.draw_string(4, 4, "ORDER:" + order, color=(0, 255, 0), scale=1.5)
     img.draw_string(4, 26, "dx:%d dy:%d deg:%.1f" % (dx, dy, deg),
                     color=(255, 0, 0), scale=1.5)
+    img.draw_string(4, 62, "TX:%s st:%d" % (tx_color, state),
+                    color=(255, 255, 0), scale=1.5)
     if aligned:
         img.draw_string(4, 48, "ALIGNED - GRAB!", color=(0, 255, 0), scale=2)
 
@@ -296,6 +305,10 @@ mid_blocks_seen = 0      # 已经确认的真实物块经过次数
 mid_locked     = False   # 是否已锁定第二块
 mid_color      = '?'     # 第二块颜色（投票结果）
 mid_align_cnt  = 0       # 第二块对准连续帧
+# TX target: exactly what is being sent in the $P frame. Drawn on screen so
+# the picture and the transmitted data are never out of sync.
+_tx_rect = None          # (x, y, w, h) of the reported target
+_tx_color = '?'          # color char actually reported to F407
 
 
 def reset_session(session):
@@ -441,6 +454,7 @@ def mid_maybe_count(ep):
 def mid_update(img):
     """上电第二块跟踪：返回 (color,dx,dy,deg_x100,aligned,state)。"""
     global mid_episode, mid_locked, mid_color, mid_align_cnt
+    global _tx_rect, _tx_color
     now = time.ticks_ms()
     # Red block == red ring. Any red target at the grab center is reported as
     # red state=2 immediately, no phase / latch flag needed.
@@ -451,6 +465,8 @@ def mid_update(img):
         rdy = int(ry - GRAB_Y)
         if abs(rdx) <= MID_CROSS_BAND and abs(rdy) <= DY_TOL_PX * 3:
             rdy = -rdy      # 6号电机方向反，与 V3 约定一致
+            _tx_rect = red[4].rect()
+            _tx_color = 'R'
             mid_log("RED_RING", (rx, ry, 'R', red[4]), 2)
             return 'R', rdx, rdy, 0, True, 2
     r = find_rightmost_block(img)
@@ -491,6 +507,8 @@ def mid_update(img):
 
     if not mid_locked or mid_episode is None:
         mid_align_cnt = 0
+        _tx_rect = None
+        _tx_color = '?'
         mid_log("idle", r, 8)
         return '?', 0, 0, 0, False, 8
 
@@ -514,6 +532,12 @@ def mid_update(img):
         mid_align_cnt = 0
         state = 1 if r is not None else 8
     dy = -dy      # 6号电机方向反，沿用 V3 约定
+    if r is not None:
+        _tx_rect = r[3].rect()
+        _tx_color = color
+    else:
+        _tx_rect = None
+        _tx_color = '?'
     mid_log("event" if state == 2 else "track", r, state)
     return color, dx, dy, deg_x100, (state == 2), state
 
@@ -523,6 +547,7 @@ def main():
     #   否则 Python 把它们当局部变量：AUTO_RUN 一进取料分支，
     #   第一帧读 locked_color 就抛 NameError，程序直接退出、屏幕不亮。
     global locked_color, align_cnt
+    global _tx_rect, _tx_color
     init()
     last_send = 0
     clock = time.clock()
@@ -568,6 +593,8 @@ def main():
                     if locked_color is None:
                         locked_color = key
                     color = key
+                    _tx_rect = blob.rect()
+                    _tx_color = key
                     dx = int(cx - GRAB_X)
                     dy = int(cy - GRAB_Y)
                     deg = math.degrees(math.atan(dx / F_PX))
@@ -580,7 +607,10 @@ def main():
                 if TARGET in "RGB":
                     rings = find_rings(img, TARGET)
                     if rings:
-                        rx, ry, _ = rings[-1]   # 最右的未放置环
+                        rx, ry, r_est = rings[-1]   # 最右的未放置环
+                        _tx_rect = (int(rx - r_est), int(ry - r_est),
+                                    int(r_est * 2), int(r_est * 2))
+                        _tx_color = TARGET
                         color = TARGET
                         dx = int(rx - GRAB_X)
                         dy = int(ry - GRAB_Y)
@@ -592,6 +622,8 @@ def main():
                         blk = find_color(img, TARGET)
                         if blk is not None:
                             rx, ry = blk[0], blk[1]
+                            _tx_rect = blk[4].rect()
+                            _tx_color = TARGET
                             color = TARGET
                             dx = int(rx - GRAB_X)
                             dy = int(ry - GRAB_Y)
@@ -614,6 +646,8 @@ def main():
                 align_cnt = 0
                 state = 8           # 丢失
                 color = '?'
+                _tx_rect = None
+                _tx_color = '?'
                 dx = dy = deg_x100 = 0
             aligned = (state == 2)
 
@@ -626,7 +660,8 @@ def main():
 
         if DEBUG_MODE:
             order, slots = detect(img)   # detect 返回 (order, slots)，order 已是 str
-            draw_debug(img, slots, order, dx, dy, deg, aligned)
+            draw_debug(img, slots, order, dx, dy, deg, aligned,
+                       _tx_rect, _tx_color, state)
             if MIDDLE_TRACK:
                 img.draw_string(4, 70, "MID seen:%d lock:%d"
                                 % (mid_blocks_seen, 1 if mid_locked else 0),
