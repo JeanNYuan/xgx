@@ -58,7 +58,7 @@ _debug_log_last    = 0
 
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
               flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen,
-              cd_left=0):
+              straight=0, cd_left=0):
     """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
@@ -66,7 +66,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     if not _debug_log_init:
         try:
             with open(DEBUG_LOG_PATH, "w") as f:
-                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen,cd_left\n")
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen,straight,cd_left\n")
             _debug_log_init = True
             _debug_log_last = -DEBUG_LOG_INTERVAL
         except Exception:
@@ -76,7 +76,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     _debug_log_last = now_ms
     try:
         with open(DEBUG_LOG_PATH, "a") as f:
-            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d,%d\n" %
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d,%d,%d\n" %
                     (now_ms, int(fps),
                      -1 if line_x is None else line_x,
                      -9999 if raw_error is None else raw_error,
@@ -85,7 +85,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
                      -1 if thr is None else thr,
                      1 if fit else 0, lost, cross,
                      -9999 if fiterr is None else fiterr,
-                     -1 if hbest is None else hbest, hcnt, hseen, cd_left))
+                     -1 if hbest is None else hbest, hcnt, hseen, straight, cd_left))
     except Exception:
         pass
 
@@ -156,6 +156,9 @@ SCAN_X_STEP = 5
 MAX_LINE_JUMP_PX = 120
 LINE_REACQUIRE_FRAMES = 3   # 跳变后重新捕获：连续N帧位置稳定才采信（防单帧细线）
 LINE_COAST_MAX_FRAMES = 6   # 丢线后最多沿用旧位置N帧，之后认输输出None（真丢线直行）
+# ★直道判定：3 个扫描行 center_x 最大漂移超过此值视为弯道(斜线)。
+#   十字只在直道出现，弯道主线横穿 ROI 会被误判成横杠，用竖直度过滤。
+LINE_STRAIGHT_MAX_DRIFT_PX = 20
 _last_line_x = None         # 最后一次有效线位置（★丢线也保留，供恢复时比对）
 _reacquire_count = 0        # 重新捕获连续帧计数
 _reacquire_candidate = None # 重新捕获的候选位置
@@ -612,6 +615,70 @@ def get_vertical_line_position_from_gray(img, roi, layout):
     return center_sum // weight_sum
 
 
+def get_line_centers_per_row(img, roi, layout):
+    """返回 3 个扫描行各自的线中心 x（无线的行给 None）。
+
+    用于判断主线是否竖直（直道）：直道上 3 行 center_x 几乎相同，
+    弯道上斜线会明显漂移。十字只可能出现在直道，用这个判据过滤弯道误判。
+    """
+    x, y, w, h = roi
+    scan_ys = [y + h * 2 // 3, y + h * 3 // 4, y + h * 7 // 8]
+    x_end = x + w
+    centers = []
+
+    for yy in scan_ys:
+        in_run = False
+        run_start = 0
+        run_count = 0
+        best_start = 0
+        best_count = 0
+
+        for xx in range(x, x_end, SCAN_X_STEP):
+            if layout == 0:
+                r = int(img[0, yy, xx])
+                g = int(img[1, yy, xx])
+                b = int(img[2, yy, xx])
+            else:
+                r = int(img[yy, xx, 0])
+                g = int(img[yy, xx, 1])
+                b = int(img[yy, xx, 2])
+            gray = (r + (g << 1) + b) >> 2
+
+            if gray < BLACK_GRAY_THRESHOLD:
+                if not in_run:
+                    in_run = True
+                    run_start = xx
+                    run_count = 1
+                else:
+                    run_count += 1
+            else:
+                if in_run:
+                    if run_count > best_count:
+                        best_count = run_count
+                        best_start = run_start
+                in_run = False
+                run_count = 0
+
+        if in_run and run_count > best_count:
+            best_count = run_count
+            best_start = run_start
+
+        if best_count >= MIN_LINE_POINTS:
+            centers.append(best_start + (best_count * SCAN_X_STEP) // 2)
+        else:
+            centers.append(None)
+
+    return centers
+
+
+def is_line_near_vertical(centers):
+    """主线是否近似竖直（直道）。3 行至少 2 行有线，且相邻中心 x 漂移小。"""
+    valid = [c for c in centers if c is not None]
+    if len(valid) < 2:
+        return False
+    return max(valid) - min(valid) <= LINE_STRAIGHT_MAX_DRIFT_PX
+
+
 def get_horizontal_bands(img, roi, layout, line_x=None):
     """找出画面中全部横向黑杠候选（最多 HLINE_MAX_BANDS 条）。
 
@@ -871,6 +938,10 @@ def get_line_state(img, cam_w, cam_h, layout):
     hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
+    # ★直道判定：主线竖直才允许十字（十字只出现在直道、横杠垂直于主线）
+    line_centers = get_line_centers_per_row(img, line_roi, layout)
+    line_straight = is_line_near_vertical(line_centers)
+
     place = 1 if line_x is None else 0
     error = None if line_x is None else int((line_x - CALIB_CENTER_BASE * sx) / sx)
 
@@ -878,6 +949,7 @@ def get_line_state(img, cam_w, cam_h, layout):
         "line_x": line_x,
         "error": error,
         "place": place,
+        "line_straight": line_straight,
         "horizontal_line_y": horizontal_line_y,
         "hline_best": _hline_best_count,
         "hline_bands": hline_bands,
@@ -1250,9 +1322,12 @@ def run_refcar(pl, uart, proto):
             update_threshold(img, layout)
             line_state = get_line_state(img, cam_w, cam_h, layout)
             now_ms = time.ticks_ms()
-            # ★十字判据：只在寻线有效时采信，且多横线分别做时间/位置滤波
+            # ★十字判据：只在寻线有效、且主线竖直(直道)时采信。
+            #   十字只出现在直道、横杠垂直于主线；弯道斜线横穿 ROI 会伪装成横杠，
+            #   用主线竖直度过滤（3 扫描行 center_x 漂移 <= 阈值）。
             line_valid = (line_state["line_x"] is not None and
-                          line_state["place"] == 0)
+                          line_state["place"] == 0 and
+                          line_state["line_straight"])
             has_horizontal_line = update_hline_tracker(
                 line_state["hline_bands"], now_ms, line_valid)
 
@@ -1410,6 +1485,7 @@ def run_refcar(pl, uart, proto):
                       current_fit_error, line_state["hline_best"],
                       line_state["hline_count"],
                       _hline_selected["seen"] if _hline_selected else 0,
+                      1 if line_state["line_straight"] else 0,
                       cd_left)
 
             # -----------------------------
