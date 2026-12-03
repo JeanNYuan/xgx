@@ -1,41 +1,41 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# 寻线循迹 App v9-slim（工创赛）
-# 赛道逻辑：环形固定路线。转弯=误差闭环自然转向（每 20ms 发转向
-#           指令值，弯道/直道全覆盖）；前 3 个十字=触发拿物块进度，
-#           后 3 个十字=触发放物块进度（只报事件，行为仍是直行）。
-#           物块识别由另一块板+另一摄像头负责。
-# 职责边界：本机只干两件事——循线出转向指令值 + 十字事件上报。
-# 精简自参考项目 ll-xuyan/k230-dual-line-track-car：
-#   保留 = 灰度 ROI 循线、误差滤波、历史轨迹拟合
-#   砍掉 = AI kmodel 检测（物块/灯/终点）、障碍蜂鸣、标牌转弯指令、
-#          deploy_config/kmodel 依赖（SD 卡不再需要模型目录）
-# 串口 = AA55 二进制协议 v1.0（v7.1 已通过 10 项单测的实现）：
-#   AA 55 | LEN | CMD | SEQ | PAYLOAD | CRC8(poly 0x07)，小端
-#   发送 0x22 STEER  每 20ms：steer i16(-1000~1000, 负=左转 正=右转)
-#                            + flags u8(bit0=十字事件 bit1=丢线)
-#   发送 0x2F PONG   收到 0x3F PING 立即回（调试用）
-#   接收 0x20 CTRL   1=暂停输出 2=恢复 3=重载标定
-# ★★ 主控触发式 + V3 会话（2026-12-02）：默认待命不跑、不采图、不发 STEER ★★
-#   主控→K230: 文本 `$RUN\n`(旧版兼容) 或 `$RUN,<session>\n`(V3)；
-#              `$STOP\n` = 暂停输出(同会话恢复后色环 ID 继续递增)
-#   K230→主控: 0x22 STEER 每 20ms (error_px + flags)，
-#              另发文本 `$RING,<session>,<event_id>,<color>\n` = 路线色环事件
-#   ★ session 变化才清理色环检测/去重状态；同 session 重复 RUN 幂等
-#   ★ 检测到色环后继续发循线误差，不自行停机；第2/4个环由 F407 决定接管
-# GUI = 我们 v7.1 的 BaseApp 外壳：launcher 图标 + 触摸返回 + 崩溃弹窗(error_log.txt)
+#  App v9-slim
+# = 20ms 
+#           / 3 =
+#            3 =
+#           +
+#  + 
+#  ll-xuyan/k230-dual-line-track-car
+#    =  ROI 
+#    = AI kmodel //
+#          deploy_config/kmodel SD 
+#  = AA55  v1.0v7.1  10 
+#   AA 55 | LEN | CMD | SEQ | PAYLOAD | CRC8(poly 0x07)
+#    0x22 STEER   20mssteer i16(-1000~1000, = =)
+#                            + flags u8(bit0= bit1=)
+#    0x2F PONG    0x3F PING 
+#    0x20 CTRL   1= 2= 3=
+#   + V3 2026-12-02 STEER 
+#   K230:  `$RUN\n`()  `$RUN,<session>\n`(V3)
+#              `$STOP\n` = ( ID )
+#   K230: 0x22 STEER  20ms (error_px + flags)
+#               `$RING,<session>,<event_id>,<color>\n` = 
+#    session / session  RUN 
+#    2/4 F407 
+# GUI =  v7.1  BaseApp launcher  +  + (error_log.txt)
 # ============================================================
 import lvgl as lv
 import os, sys, gc, time, _thread, struct
 from ybMain.base_app import BaseApp
 from machine import TOUCH
 import image
-from media.sensor import *      # 外壳 OSD 提交用（只 show_image，不 init，与 launcher 显示栈共存）
+from media.sensor import *      #  OSD  show_image init launcher 
 from media.display import *
 from media.media import *
 
-# ★触摸容错：无屏幕/无触摸板 TOUCH(0) 会抛 RuntimeError 导致模块导入失败。
-#   HEADLESS 模式本来就不读触摸，打不开就设 None。
+# / TOUCH(0)  RuntimeError 
+#   HEADLESS  None
 try:
     tp = TOUCH(0)
 except Exception:
@@ -43,15 +43,15 @@ except Exception:
 
 PRINT_DEBUG = False
 
-USE_LAST_ERROR_WHEN_LOST = False   # ★丢线不用旧误差猛打：看不到线就直行
+USE_LAST_ERROR_WHEN_LOST = False   # 
 MAX_LOST_KEEP_FRAMES = 0
 
 UART_SEND_INTERVAL_MS = 20
 
-# ---- SD 卡实时调试日志（跑完拔卡拿出来分析）----
+# ---- SD ----
 DEBUG_LOG_ENABLE   = True
 DEBUG_LOG_PATH     = "/sdcard/line_debug.csv"
-DEBUG_LOG_INTERVAL = 50      # ms，50=20Hz；改小更密但更占 SD 卡 IO
+DEBUG_LOG_INTERVAL = 50      # ms50=20Hz SD  IO
 _debug_log_init    = False
 _debug_log_last    = 0
 
@@ -59,7 +59,7 @@ _debug_log_last    = 0
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
               flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen,
               straight=0, cd_left=0):
-    """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
+    """ SD  CSV"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
         return
@@ -91,110 +91,110 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
 
 
 HISTORY_BUFFER_SIZE = 10
-FIT_MODE_MAX_FRAMES = 3    # ★拟合模式基本关掉：丢线最多保持3帧，之后直行
-LOST_CONFIRM_FRAMES = 3    # ★连续3帧丢线才判定，防单帧误判
+FIT_MODE_MAX_FRAMES = 3    # 3
+LOST_CONFIRM_FRAMES = 3    # 3
 
-# ★架构重构：K230 只发"感知量"（线的像素误差），控制环(PD)移到 F407 本地。
-#   这里不再有任何控制系数，只做轻度滤波去噪，不做误差→转向的映射。
-ERROR_PX_MAX = 320       # 画面半宽，误差归一化基准（error_px/320 → ±1）
-# ★去掉感知端低通：日志证实双层滤波(K230+F407)造成4~5帧延迟，停车弯转过头。
-#   现在发原始 raw_error，抗抖交给 F407 的 omega 滤波 + D 项限幅。
-ERROR_SMOOTH_NUM = 100   # 100% = 不滤波，直发原始感知量
+# K230 ""(PD) F407 
+#   
+ERROR_PX_MAX = 320       # error_px/320  1
+# (K230+F407)4~5
+#    raw_error F407  omega  + D 
+ERROR_SMOOTH_NUM = 100   # 100% = 
 ERROR_SMOOTH_DEN = 100
 
-# ---- 十字事件参数（★恢复：遇十字上报，由 F407 停车）----
-IGNORE_CROSS         = False  # False=检测十字并报 $CROSS + flags.bit0，F407 收到后停车；True=完全忽略照常循线
+# ----  F407 ----
+IGNORE_CROSS         = False  # False= $CROSS + flags.bit0F407 True=
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
-# ★CD 冷却（用户要求）：巡线启动后 2 秒内不允许报十字；每次报完再锁 2 秒。
-#   原因：横杠候选(hbest 6~8)常驻，启动瞬间/恢复瞬间画面抖一下就误判成十字。
+# CD  2  2 
+#   (hbest 6~8)/
 CROSS_ARM_DELAY_MS   = 2000
-# ★十字横线滤波参数：多候选分别跟踪，避免三条横线时位置跳变误触发
-HLINE_MIN_RUN        = 3      # 连续黑采样点门限（8px/点，640 基准下 24px）
-HLINE_MATCH_PX       = 24     # 同一条横线的 y 容差（实际像素）
-HLINE_MIN_FRAMES     = 3      # 同一条横线连续可见帧数（3 帧@25fps≈120ms，够快够稳）
-HLINE_JITTER_MAX     = 12     # 同一条横线位置抖动 EMA 上限
-HLINE_MAX_BANDS      = 3      # 画面里最多跟踪 3 条横线
+# 
+HLINE_MIN_RUN        = 3      # 8px/640  24px
+HLINE_MATCH_PX       = 24     #  y 
+HLINE_MIN_FRAMES     = 3      # 3 @25fps120ms
+HLINE_JITTER_MAX     = 12     #  EMA 
+HLINE_MAX_BANDS      = 3      #  3 
 
-# ---- 主控触发式启停 + V3 会话（文本指令）----
-# $RUN / $RUN,<session> 开始或继续寻线；$STOP 暂停输出。默认待命。
-# 同 session 重复 RUN 幂等；新 session 清理色环检测状态。
-RUN_TEXT_BUF = ""            # 文本指令接收缓冲（与 AA55 二进制流分开处理）
-SESSION = 0                  # 当前会话号（0=旧版无会话模式）
+# ----  + V3 ----
+# $RUN / $RUN,<session> $STOP 
+#  session  RUN  session 
+RUN_TEXT_BUF = ""            #  AA55 
+SESSION = 0                  # 0=
 
-# ---- V3 路线色环检测参数（降采样 RGB 扫描，640x480 基准）----
-RING_SCAN_STEP = 8           # 像素采样步长（越大越快、越小越灵敏）
-RING_ROI_BASE = (0, 100, 640, 260)   # 触发 ROI：画面中上部（循线 ROI 在底部，避让）
-RING_MIN_PX = 24             # 同色采样点下限（色环最小可见面积）
-RING_STABLE_MS = 200         # 稳定保持 200ms 才确认新环
-RING_RESEND_MS = 100         # 同一实体重发间隔
-RING_REARM_MS = 500          # 离开触发区后重新武装延时
-RING_CHROMA = 35             # 颜色通道差阈值（区分彩色 vs 灰度/白色）
+# ---- V3  RGB 640x480 ----
+RING_SCAN_STEP = 8           # 
+RING_ROI_BASE = (0, 100, 640, 260)   #  ROI ROI 
+RING_MIN_PX = 24             # 
+RING_STABLE_MS = 200         #  200ms 
+RING_RESEND_MS = 100         # 
+RING_REARM_MS = 500          # 
+RING_CHROMA = 35             #  vs /
 
-# 色环检测器状态（session 变化时整体清零）
-ring_event_id = 0            # 下一个要分配的色环事件号（uint16 回绕）
-ring_candidate = None        # 当前稳定候选颜色
+# session 
+ring_event_id = 0            # uint16 
+ring_candidate = None        # 
 ring_candidate_ms = 0
-ring_latched = False         # 当前是否有已锁定的实体（继续发同 ID）
+ring_latched = False         #  ID
 ring_latched_color = None
 ring_last_tx_ms = 0
-ring_last_seen_ms = 0        # 上次检测到色环的时刻，用于离开重武装
+ring_last_seen_ms = 0        # 
 
 
 # =====================================================
-# 灰度巡线参数
+# 
 # =====================================================
 BASE_WIDTH = 640
 BASE_HEIGHT = 480
 
-BLACK_GRAY_THRESHOLD = 50       # 初值，主循环每帧由 Otsu 自适应更新
+BLACK_GRAY_THRESHOLD = 50       #  Otsu 
 
 SCAN_X_STEP = 5
-# ★细线干扰过滤：line_x 相邻帧跳变超过 MAX_LINE_JUMP_PX 视为误检（细线/噪点），
-#   忽略该帧、沿用上一帧值。停车弯实测线在5帧内从右扫到左，正常连续变化不会这么大。
+# line_x  MAX_LINE_JUMP_PX /
+#   5
 MAX_LINE_JUMP_PX = 120
-LINE_REACQUIRE_FRAMES = 3   # 跳变后重新捕获：连续N帧位置稳定才采信（防单帧细线）
-LINE_COAST_MAX_FRAMES = 6   # 丢线后最多沿用旧位置N帧，之后认输输出None（真丢线直行）
-# ★直道判定：3 个扫描行 center_x 最大漂移超过此值视为弯道(斜线)。
-#   十字只在直道出现，弯道主线横穿 ROI 会被误判成横杠，用竖直度过滤。
+LINE_REACQUIRE_FRAMES = 3   # N
+LINE_COAST_MAX_FRAMES = 6   # NNone
+# 3  center_x ()
+#    ROI 
 LINE_STRAIGHT_MAX_DRIFT_PX = 20
-_last_line_x = None         # 最后一次有效线位置（★丢线也保留，供恢复时比对）
-_reacquire_count = 0        # 重新捕获连续帧计数
-_reacquire_candidate = None # 重新捕获的候选位置
-_coast_frames = 0           # 连续丢线帧计数
+_last_line_x = None         # 
+_reacquire_count = 0        # 
+_reacquire_candidate = None # 
+_coast_frames = 0           # 
 SCAN_H_STEP = 8
 
 MIN_LINE_POINTS = 5
 
-# ★ 单线赛道适配（模拟验证版）：底部中央单 ROI 直接找线中心，
-#   替换参考项目的双线 ROI + LINE_SPACE 虚拟中线（我们赛道只有一条胶带）
+#   ROI 
+#    ROI + LINE_SPACE 
 LINE_ROI_BASE = (60, 400, 520, 80)
-# ★十字横线检测 ROI：原来 (270,20,100,100) 只覆盖画面最上方一条窄带，
-#   实际十字横杠经常不在那里，导致 has_horizontal_line 永远 False。
-#   改为覆盖画面中部大片区域，靠"连续横向黑像素"区分横杠和竖线。
+#  ROI (270,20,100,100) 
+#    has_horizontal_line  False
+#   ""
 HORIZONTAL_ROI_BASE = (240, 60, 160, 360)
-# 最近一帧横线检测的最佳连续黑像素数（仅调试日志用）
+# 
 _hline_best_count = 0
-# 多横线跟踪器（每条横线独立跟踪，避免三条横线之间跳变污染滤波）
+# 
 _hline_tracks = []
 _hline_selected = None
 
 CALIB_CENTER_BASE = 320
 
-# ---- Otsu 自适应阈值（PC 模拟证明固定 50 在实际画面下完全失效）----
-# 参考找线函数内部灰度公式 = (R+2G+B)>>2，阈值必须同空间；
-# CanMV get_histogram 对 RGB888 支持不确定 → 手写采样直方图 Otsu（同一灰度空间）
-GRAY_THRESH = 60                # Otsu 失败兜底
-OTSU_SAMPLE_ROI = (60, 300, 520, 180)   # 采样区：底部找线区+背景（线/地面分布足够）
-OTSU_STEP = 10                  # 采样步长（10x10 → 约 936 点，均摊成本低）
-OTSU_INTERVAL = 4               # 每 4 帧重算一次，EMA 平滑，其余帧沿用
+# ---- Otsu PC  50 ----
+#  = (R+2G+B)>>2
+# CanMV get_histogram  RGB888    Otsu
+GRAY_THRESH = 60                # Otsu 
+OTSU_SAMPLE_ROI = (60, 300, 520, 180)   # +/
+OTSU_STEP = 10                  # 10x10   936 
+OTSU_INTERVAL = 4               #  4 EMA 
 _otsu_cnt = 0
 _otsu_thr = None
 
 
 # =====================================================
-# E 值缩放和平滑参数
+# E 
 # =====================================================
 ERROR_GAIN_NUM = 25
 ERROR_GAIN_DEN = 100
@@ -202,23 +202,23 @@ ERROR_GAIN_DEN = 100
 ERROR_FILTER_NUM = 20
 ERROR_FILTER_DEN = 100
 
-ERROR_MAX_STEP = 8   # 240mm/s：误差单帧变化上限 8，防转向慢半拍
+ERROR_MAX_STEP = 8   # 240mm/s 8
 
 
 # =====================================================
-# 显示与绘图开关
+# 
 # =====================================================
-DRAW_LINE_INFO = False   # ★无 GUI 版：不画任何 OSD/调试叠加层
-HEADLESS = True          # ★无 GUI 版：不读触摸、不响应点击
+DRAW_LINE_INFO = False   #  GUI  OSD/
+HEADLESS = True          #  GUI 
 
-rgb888p_size = [640, 480]   # launcher 的 PipeLine AI 通道就是 640x480
+rgb888p_size = [640, 480]   # launcher  PipeLine AI  640x480
 
 
 # =====================================================
-# 串口打包
+# 
 # =====================================================
 def crc8(data):
-    """CRC8: poly=0x07 init=0x00 不反转，覆盖 LEN~PAYLOAD"""
+    """CRC8: poly=0x07 init=0x00  LEN~PAYLOAD"""
     crc = 0
     for b in data:
         crc ^= b
@@ -231,24 +231,24 @@ def crc8(data):
 
 
 class Proto(object):
-    """AA55 二进制协议 v1.0：组帧(发送) + 字节流状态机(接收)"""
+    """AA55  v1.0() + ()"""
 
     def __init__(self):
         self.seq = 0
-        self.rx_state = 0        # 0找AA 1找55 2读LEN 3收负载+CRC
+        self.rx_state = 0        # 0AA 155 2LEN 3+CRC
         self.rx_len = 0
         self.rx_buf = bytearray()
 
-    # ---- 发送 ----
+    # ----  ----
     def _frame(self, cmd, payload=b""):
         self.seq = (self.seq + 1) & 0xFF
         body = bytes([len(payload), cmd, self.seq]) + payload
         return b"\xAA\x55" + body + bytes([crc8(body)])
 
     def error(self, error_px, flags):
-        """0x22 ERROR: 线的像素误差 i16(-320~320, 负=线在左 正=线在右) + flags u8
-        ★架构重构：K230 只发感知量，PD 控制移到 F407 本地。
-        flags: bit0=十字事件 bit1=丢线"""
+        """0x22 ERROR:  i16(-320~320, = =) + flags u8
+        K230 PD  F407 
+        flags: bit0= bit1="""
         v = min(ERROR_PX_MAX, max(-ERROR_PX_MAX, int(error_px)))
         return self._frame(0x22, struct.pack("<hB", v, flags & 0xFF))
 
@@ -257,10 +257,10 @@ class Proto(object):
         return self._frame(0x2F, struct.pack("<HB", ts & 0xFFFF, state & 0xFF))
 
     def cross_text(self, n):
-        """★十字事件文本帧（主控好解析）：$CROSS,<n>\n"""
+        """$CROSS,<n>\n"""
         return ("$CROSS,%d\n" % n).encode()
 
-    # ---- 接收（非阻塞字节流喂入，返回 [(cmd, payload), ...]） ----
+    # ----  [(cmd, payload), ...] ----
     def feed(self, data):
         out = []
         for b in data:
@@ -273,7 +273,7 @@ class Proto(object):
                 elif b != 0xAA:
                     self.rx_state = 0
             elif self.rx_state == 2:
-                if b > 32:               # LEN 越界：丢弃帧，从下一字节重搜头
+                if b > 32:               # LEN 
                     self.rx_state = 0
                 else:
                     self.rx_len = b
@@ -281,7 +281,7 @@ class Proto(object):
                     self.rx_state = 3
             elif self.rx_state == 3:
                 self.rx_buf.append(b)
-                # 需收满 CMD(1)+SEQ(1)+PAYLOAD(len)+CRC(1) = len+3 字节
+                #  CMD(1)+SEQ(1)+PAYLOAD(len)+CRC(1) = len+3 
                 if len(self.rx_buf) >= self.rx_len + 3:
                     self.rx_state = 0
                     cmd = self.rx_buf[0]
@@ -290,12 +290,12 @@ class Proto(object):
                     crc = self.rx_buf[2 + self.rx_len]
                     if crc == crc8(bytes([self.rx_len, cmd, seq]) + payload):
                         out.append((cmd, payload))
-                    # CRC 失败：从下一字节继续搜同步头（状态已归 0）
+                    # CRC  0
         return out
 
 
 # =====================================================
-# E 处理函数
+# E 
 # =====================================================
 def process_error(raw_error, last_error):
     if raw_error is None:
@@ -321,7 +321,7 @@ def process_error(raw_error, last_error):
 
 
 # =====================================================
-# 历史轨迹拟合函数
+# 
 # =====================================================
 def fit_virtual_error(history_buffer):
     if not history_buffer:
@@ -339,11 +339,11 @@ def fit_virtual_error(history_buffer):
 
 
 # =====================================================
-# V3 路线色环检测（降采样 RGB 扫描，返回稳定颜色 R/G/B 或 None）
+# V3  RGB  R/G/B  None
 # =====================================================
 def ring_color_at(r, g, b):
-    """按 RGB 通道差判彩色（LAB 在降采样字节流上不可用，这里用 RGB 近似）。
-    返回 'R'/'G'/'B' 或 None。色环为饱和色，灰度赛道/黑线/白底都不命中。"""
+    """ RGB LAB  RGB 
+     'R'/'G'/'B'  None//"""
     mx = max(r, g, b)
     if mx < 90:
         return None
@@ -360,8 +360,8 @@ def ring_color_at(r, g, b):
 
 
 def detect_ring_color(img, cam_w, cam_h, layout):
-    """扫描触发 ROI，返回像素数最多的颜色（R/G/B）或 None。
-    只返回颜色不定位：色环事件只需颜色+ID，坐标由稳定/去重状态机处理。"""
+    """ ROIR/G/B None
+    +ID/"""
     sx = cam_w / BASE_WIDTH
     sy = cam_h / BASE_HEIGHT
     rx, ry, rw, rh = RING_ROI_BASE
@@ -388,7 +388,7 @@ def detect_ring_color(img, cam_w, cam_h, layout):
 
 
 def reset_ring_session(session):
-    """新 session：清理色环检测/去重/ID 状态。"""
+    """ session//ID """
     global SESSION, ring_event_id, ring_candidate, ring_candidate_ms
     global ring_latched, ring_latched_color, ring_last_tx_ms, ring_last_seen_ms
     SESSION = session
@@ -399,13 +399,13 @@ def reset_ring_session(session):
     ring_latched_color = None
     ring_last_tx_ms = 0
     ring_last_seen_ms = 0
-    print(">>> 新会话 session=%d，色环状态已清零" % session)
+    print(">>>  session=%d" % session)
 
 
 def send_ring(event_id, color):
-    """上报路线色环事件：$RING,<session>,<event_id>,<color>\\n"""
+    """$RING,<session>,<event_id>,<color>\\n"""
     if not SESSION:
-        return                   # 旧版无会话模式不发 RING
+        return                   #  RING
     try:
         uart.write(("$RING,%d,%d,%s\n" % (SESSION, event_id & 0xFFFF, color)).encode())
     except Exception:
@@ -413,8 +413,8 @@ def send_ring(event_id, color):
 
 
 def update_ring_detector(detected, now_ms):
-    """色环状态机：稳定 200ms 确认新实体、同实体每 100ms 重发同 ID、
-    离开 500ms 后重新武装。返还是否刚分配了新事件（仅用于日志）。"""
+    """ 200ms  100ms  ID
+     500ms """
     global ring_candidate, ring_candidate_ms, ring_latched, ring_latched_color
     global ring_last_tx_ms, ring_last_seen_ms, ring_event_id
     if detected is None:
@@ -424,13 +424,13 @@ def update_ring_detector(detected, now_ms):
             ring_candidate = None
         return False
     ring_last_seen_ms = now_ms
-    # 同一实体持续可见：继续重发同 ID（颜色一致）
+    #  ID
     if ring_latched and detected == ring_latched_color:
         if time.ticks_diff(now_ms, ring_last_tx_ms) >= RING_RESEND_MS:
             send_ring(ring_event_id, ring_latched_color)
             ring_last_tx_ms = now_ms
         return False
-    # 候选颜色变化（新实体或颜色抖动）：重新计时稳定窗口
+    # 
     if ring_candidate != detected:
         ring_candidate = detected
         ring_candidate_ms = now_ms
@@ -438,7 +438,7 @@ def update_ring_detector(detected, now_ms):
         return False
     if time.ticks_diff(now_ms, ring_candidate_ms) < RING_STABLE_MS:
         return False
-    # 稳定够 200ms：分配新事件 ID 并锁存
+    #  200ms ID 
     if ring_latched:
         return False
     ring_event_id = (ring_event_id + 1) & 0xFFFF
@@ -446,12 +446,12 @@ def update_ring_detector(detected, now_ms):
     ring_latched_color = detected
     ring_last_tx_ms = now_ms
     send_ring(ring_event_id, detected)
-    print(">>> 路线色环 #%d 颜色=%s" % (ring_event_id, detected))
+    print(">>>  #%d =%s" % (ring_event_id, detected))
     return True
 
 
 # =====================================================
-# 图像格式判断
+# 
 # =====================================================
 def get_img_info(img):
     shape = img.shape
@@ -509,7 +509,7 @@ def limit_roi(roi, cam_w, cam_h):
 
 
 # =====================================================
-# 灰度巡线核心
+# 
 # =====================================================
 def get_vertical_line_position_from_gray(img, roi, layout):
     x, y, w, h = roi
@@ -616,10 +616,10 @@ def get_vertical_line_position_from_gray(img, roi, layout):
 
 
 def get_line_centers_per_row(img, roi, layout):
-    """返回 3 个扫描行各自的线中心 x（无线的行给 None）。
+    """ 3  x None
 
-    用于判断主线是否竖直（直道）：直道上 3 行 center_x 几乎相同，
-    弯道上斜线会明显漂移。十字只可能出现在直道，用这个判据过滤弯道误判。
+     3  center_x 
+    
     """
     x, y, w, h = roi
     scan_ys = [y + h * 2 // 3, y + h * 3 // 4, y + h * 7 // 8]
@@ -672,7 +672,7 @@ def get_line_centers_per_row(img, roi, layout):
 
 
 def is_line_near_vertical(centers):
-    """主线是否近似竖直（直道）。3 行至少 2 行有线，且相邻中心 x 漂移小。"""
+    """3  2  x """
     valid = [c for c in centers if c is not None]
     if len(valid) < 2:
         return False
@@ -680,16 +680,16 @@ def is_line_near_vertical(centers):
 
 
 def get_horizontal_bands(img, roi, layout, line_x=None):
-    """找出画面中全部横向黑杠候选（最多 HLINE_MAX_BANDS 条）。
+    """ HLINE_MAX_BANDS 
 
-    开机瞬间整幅画面可能是黑的：此时一行会全是黑点，必须当成无效帧丢掉，
-    否则最简单的 run 门限会在摄像头稳定前直接误报十字。
+    
+     run 
     """
     global _hline_best_count
     x, y, w, h = roi
     x_end = x + w
     y_end = y + h
-    max_samples = (w + SCAN_H_STEP - 1) // SCAN_H_STEP  # 整行采样点数
+    max_samples = (w + SCAN_H_STEP - 1) // SCAN_H_STEP  # 
 
     rows = []
     best_run = 0
@@ -724,19 +724,19 @@ def get_horizontal_bands(img, roi, layout, line_x=None):
 
         if row_best > best_run:
             best_run = row_best
-        # ★硬约束：真正的十字横杠必须跨过当前主线。画面里其它横线不算。
+        # 
         crosses_line = True
         if line_x is not None:
             crosses_line = (best_start - SCAN_H_STEP * 2 <= line_x <=
                             best_end + SCAN_H_STEP * 2)
-        # 整行全黑 = 无效帧；普通竖线只有 1~2 点；3 点以上才像横杠
+        #  =  1~2 3 
         if (row_best >= HLINE_MIN_RUN and row_best < max_samples and
                 crosses_line):
             rows.append((yy, row_best))
 
     _hline_best_count = best_run
 
-    # 相邻行合并成一条横杠（横杠有厚度，会占 1~3 个扫描行）
+    #  1~3 
     bands = []
     for yy, strength in rows:
         if bands and yy - bands[-1]["y_last"] <= SCAN_H_STEP * 2:
@@ -756,15 +756,15 @@ def get_horizontal_bands(img, roi, layout, line_x=None):
 
 
 def get_horizontal_line_from_gray(img, roi, layout):
-    """兼容旧调用：返回最强横杠的 y（没有则 None）。"""
+    """ y None"""
     bands = get_horizontal_bands(img, roi, layout)
     return bands[0]["y"] if bands else None
 
 
 def update_hline_tracker(bands, now_ms, line_valid):
-    """多横线时间滤波：每条候选独立跟踪，只有稳定的一条才允许报十字。
+    """
 
-    返回 True 表示当前存在一条"持续足够久、位置不跳、且寻线有效"的横杠。
+     True ""
     """
     global _hline_tracks, _hline_selected
     matched = [False] * len(_hline_tracks)
@@ -800,7 +800,7 @@ def update_hline_tracker(bands, now_ms, line_valid):
     for i in range(len(_hline_tracks) - 1, -1, -1):
         track = _hline_tracks[i]
         if track["last_ms"] == now_ms:
-            continue                      # 本帧新建/更新，不算丢失
+            continue                      # /
         if not matched[i]:
             track["miss"] += 1
             track["consecutive"] = 0
@@ -820,10 +820,10 @@ def update_hline_tracker(bands, now_ms, line_valid):
 
 
 # =====================================================
-# ★ Otsu 自适应阈值（与找线函数同一灰度空间 (R+2G+B)>>2）
+#  Otsu  (R+2G+B)>>2
 # =====================================================
 def compute_otsu_threshold(img, roi, layout):
-    """采样直方图 + 类间方差最大化的 Otsu。"""
+    """ +  Otsu"""
     x, y, w, h = roi
     hist = [0] * 256
     n = 0
@@ -873,7 +873,7 @@ def compute_otsu_threshold(img, roi, layout):
 
 
 def update_threshold(img, layout):
-    """主循环每帧调用：间隔重算 Otsu + EMA 平滑，更新 BLACK_GRAY_THRESHOLD。"""
+    """ Otsu + EMA  BLACK_GRAY_THRESHOLD"""
     global _otsu_cnt, _otsu_thr, BLACK_GRAY_THRESHOLD
     _otsu_cnt += 1
     if _otsu_thr is not None and _otsu_cnt % OTSU_INTERVAL != 0:
@@ -888,9 +888,9 @@ def update_threshold(img, layout):
 
 
 def get_line_state(img, cam_w, cam_h, layout):
-    """★ 单线赛道适配版（模拟验证逻辑）：
-    底部中央单 ROI 直接找线中心，error = line_x - 标定中心。
-    横杠检测原样保留。不再使用双线 ROI/LINE_SPACE 虚拟中线。"""
+    """ 
+     ROI error = line_x - 
+     ROI/LINE_SPACE """
     sx = cam_w / BASE_WIDTH
     sy = cam_h / BASE_HEIGHT
 
@@ -899,29 +899,29 @@ def get_line_state(img, cam_w, cam_h, layout):
 
     line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
 
-    # ★细线误检过滤（停车弯两条细线干扰修复）
-    # 原理：细线是单帧/偶发跳变，主线是连续稳定的。单帧跳变忽略，
-    #       连续 N 帧都在相近位置才认定为真的线（无论新旧位置）。
+    # 
+    # /
+    #        N 
     global _last_line_x, _reacquire_count, _reacquire_candidate, _coast_frames
     if line_x is None:
-        # 丢线：清捕获计数，保留 _last_line_x 短暂沿用（防细线导致的间歇丢线抖动）
+        #  _last_line_x 
         _reacquire_count = 0
         _reacquire_candidate = None
         _coast_frames += 1
         if _last_line_x is not None and _coast_frames <= LINE_COAST_MAX_FRAMES:
-            line_x = _last_line_x   # 短时丢线：沿用最后位置，保持转向连续性
+            line_x = _last_line_x   # 
         else:
-            line_x = None           # 长时丢线：认输，真丢线（F407 直行）
+            line_x = None           # F407 
             _last_line_x = None
     else:
         _coast_frames = 0
         if _last_line_x is not None and abs(line_x - _last_line_x) <= MAX_LINE_JUMP_PX:
-            # 位置连续 → 直接采信
+            #   
             _last_line_x = line_x
             _reacquire_count = 0
             _reacquire_candidate = None
         else:
-            # 位置突变（细线 or 车偏后重新看到线）→ 需连续 N 帧稳定才采信
+            #  or   N 
             if (_reacquire_candidate is not None and
                     abs(line_x - _reacquire_candidate) <= MAX_LINE_JUMP_PX // 2):
                 _reacquire_count += 1
@@ -929,16 +929,16 @@ def get_line_state(img, cam_w, cam_h, layout):
                 _reacquire_count = 1
             _reacquire_candidate = line_x
             if _reacquire_count >= LINE_REACQUIRE_FRAMES:
-                _last_line_x = line_x   # 连续稳定，确认是新位置
+                _last_line_x = line_x   # 
                 _reacquire_count = 0
                 _reacquire_candidate = None
             else:
-                line_x = _last_line_x   # 未确认，沿用旧位置
+                line_x = _last_line_x   # 
 
     hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
-    # ★直道判定：主线竖直才允许十字（十字只出现在直道、横杠垂直于主线）
+    # 
     line_centers = get_line_centers_per_row(img, line_roi, layout)
     line_straight = is_line_near_vertical(line_centers)
 
@@ -958,7 +958,7 @@ def get_line_state(img, cam_w, cam_h, layout):
         "horizontal_roi": horizontal_roi,
         "sx": sx,
         "sy": sy,
-        # ---- 兼容旧键（主循环/标注引用）----
+        # ---- /----
         "left_x": None,
         "right_x": None,
         "Ld": 999 if place else 0,
@@ -970,7 +970,7 @@ def get_line_state(img, cam_w, cam_h, layout):
 
 
 # =====================================================
-# 绘图函数
+# 
 # =====================================================
 def draw_line_info(
     osd_img,
@@ -1004,7 +1004,7 @@ def draw_line_info(
         )
 
     left_roi = line_state["line_roi"]
-    right_roi = line_state["line_roi"]      # 单线版：left/right 同一 ROI（兼容旧引用）
+    right_roi = line_state["line_roi"]      # left/right  ROI
     horizontal_roi = line_state["horizontal_roi"]
 
     left_x = line_state["left_x"]
@@ -1157,11 +1157,11 @@ def draw_line_info(
 
 
 # =====================================================
-# 主循环（他的 try/while/finally 原样，仅 4 处运行环境适配，见注释）
+#  try/while/finally  4 
 # =====================================================
 def run_refcar(pl, uart, proto):
     try:
-        # ★ pl/uart 均为 launcher 的实例（GUI 启动环境），禁止 create/deinit/destroy
+        #  pl/uart  launcher GUI  create/deinit/destroy
 
         display_size = pl.get_display_size()
         display_w = display_size[0]
@@ -1179,43 +1179,43 @@ def run_refcar(pl, uart, proto):
 
         last_uart_send_time = time.ticks_ms()
 
-        # ★主控触发式：默认待命，收到 $RUN 才开跑
+        #  $RUN 
         global RUN_TEXT_BUF
         running = False
-        cross_count = 0          # 累计报给主控的十字数
+        cross_count = 0          # 
 
-        # 十字事件状态机（★按时间 0.2 秒确认）
-        cross_start_ms = 0       # 横线开始出现的时刻（0=未在检测）
-        cross_rearm = 0          # 横线消失计数
-        cross_armed = True       # 同一十字只报一次
-        cross_event_until = 0    # flags.bit0 保持截止时刻
-        cross_track = None       # 当前正在计时的横线跟踪对象（换线即重新计时）
-        # ★CD：巡线启动时刻 + 上次十字触发时刻。启动后 2s 或触发后 2s 内都不报。
-        #   同 session 重复 $RUN 不重置启动时刻（主控每 500ms 重发，重置会永远不触发）。
-        cross_cd_start_ms = 0     # 0=尚未启动；首次 $RUN 时置 time.ticks_ms()
-        cross_last_fire_ms = 0    # 0=尚未触发过；首次 $RUN 时与 start 对齐
-        cd_left = 0               # 本帧剩余 CD(ms)，写日志用
+        #  0.2 
+        cross_start_ms = 0       # 0=
+        cross_rearm = 0          # 
+        cross_armed = True       # 
+        cross_event_until = 0    # flags.bit0 
+        cross_track = None       # 
+        # CD +  2s  2s 
+        #    session  $RUN  500ms 
+        cross_cd_start_ms = 0     # 0= $RUN  time.ticks_ms()
+        cross_last_fire_ms = 0    # 0= $RUN  start 
+        cd_left = 0               #  CD(ms)
 
-        # 输出暂停（0x20 CTRL）
+        # 0x20 CTRL
         paused = False
 
         error_history = []
         fit_mode_active = False
         fit_mode_frames = 0
         current_fit_error = 0
-        smooth_error_px = 0   # 感知量轻度滤波状态（去噪，非控制）
+        smooth_error_px = 0   # 
 
         while True:
-            # ★ 触摸返回 launcher：无 GUI 版完全不读触摸、不接受点击
+            #   launcher GUI 
             if not HEADLESS:
                 point = tp.read(1)
                 if len(point):
                     tpt = point[0]
                     if tpt.event == TOUCH.EVENT_DOWN and tpt.x < 100 and tpt.y < 100:
-                        print("触摸返回 launcher")
+                        print(" launcher")
                         raise KeyboardInterrupt
 
-            # ---- ★主控触发式：待命时不采图/不跑，只等 $RUN ----
+            # ---- / $RUN ----
             if not running:
                 try:
                     rx_idle = uart.read()
@@ -1227,7 +1227,7 @@ def run_refcar(pl, uart, proto):
                         ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
                         ln = ln.strip()
                         if ln == "$RUN" or ln.startswith("$RUN,"):
-                            # V3: $RUN,<session>；旧版纯 $RUN 也兼容（session=0）
+                            # V3: $RUN,<session> $RUN session=0
                             new_session = 0
                             if ln != "$RUN":
                                 try:
@@ -1241,29 +1241,29 @@ def run_refcar(pl, uart, proto):
                             cross_start_ms = 0
                             cross_rearm = 0
                             cross_track = None
-                            # ★CD 从"真正开始跑"算起；同 session 重复 $RUN 不重置
+                            # CD "" session  $RUN 
                             if cross_cd_start_ms == 0:
                                 cross_cd_start_ms = time.ticks_ms()
                                 cross_last_fire_ms = cross_cd_start_ms
-                                # 启动时清掉多横线跟踪器，避免上一轮残留横杠立刻触发
-                                # 只原地清空列表；_hline_selected 每帧由 tracker 重算，不必动
+                                # 
+                                # _hline_selected  tracker 
                                 _hline_tracks[:] = []
-                                print(">>> 十字CD 启动 %dms 内不触发" % CROSS_ARM_DELAY_MS)
-                            print(">>> $RUN 开始寻线 session=%d (已报十字 %d)" % (SESSION, cross_count))
+                                print(">>> CD  %dms " % CROSS_ARM_DELAY_MS)
+                            print(">>> $RUN  session=%d ( %d)" % (SESSION, cross_count))
                         elif ln == "$STOP":
-                            # V3: STOP 暂停输出；同会话恢复后色环 ID 继续递增，不清理会话
+                            # V3: STOP  ID 
                             running = False
-                            print(">>> $STOP 暂停输出（session=%d，保留色环状态）" % SESSION)
+                            print(">>> $STOP session=%d" % SESSION)
                 time.sleep_ms(5)
                 continue
 
-            # ---- 接收电控指令（0x20 CTRL / 0x3F PING→回 PONG / 文本 $RUN/$STOP）----
+            # ---- 0x20 CTRL / 0x3F PING PONG /  $RUN/$STOP----
             try:
                 rx = uart.read()
             except Exception:
                 rx = None
             if rx:
-                # 文本指令（奔跑中也能收到 $STOP 立即停机）
+                #  $STOP 
                 RUN_TEXT_BUF += rx.decode("utf-8", "ignore")
                 while "\n" in RUN_TEXT_BUF:
                     ln, RUN_TEXT_BUF = RUN_TEXT_BUF.split("\n", 1)
@@ -1277,24 +1277,24 @@ def run_refcar(pl, uart, proto):
                                 new_session = 0
                         if new_session and new_session != SESSION:
                             reset_ring_session(new_session)
-                        print(">>> $RUN (已在运行，session=%d)" % SESSION)
+                        print(">>> $RUN (session=%d)" % SESSION)
                     elif ln == "$STOP":
                         running = False
-                        print(">>> $STOP 暂停输出（保留 session=%d 色环状态）" % SESSION)
+                        print(">>> $STOP  session=%d " % SESSION)
                 for cmd, payload in proto.feed(rx):
                     if cmd == 0x20 and len(payload) >= 1:
                         if payload[0] == 1:
                             paused = True
-                            print("CTRL: 暂停输出")
+                            print("CTRL: ")
                         elif payload[0] == 2:
                             paused = False
-                            print("CTRL: 恢复输出")
+                            print("CTRL: ")
                         elif payload[0] == 3:
                             last_valid_error = 0
                             smooth_error_px = 0
                             error_history = []
                             lost_count = 0
-                            print("CTRL: 重载标定")
+                            print("CTRL: ")
                     elif cmd == 0x3F:
                         ts = struct.unpack("<H", payload[:2])[0] if len(payload) >= 2 else 0
                         try:
@@ -1317,14 +1317,14 @@ def run_refcar(pl, uart, proto):
                 pass
 
             # -----------------------------
-            # 1. 灰度巡线（单线适配：Otsu 自适应阈值 + 底部中央单 ROI）
+            # 1. Otsu  +  ROI
             # -----------------------------
             update_threshold(img, layout)
             line_state = get_line_state(img, cam_w, cam_h, layout)
             now_ms = time.ticks_ms()
-            # ★十字判据：只在寻线有效、且主线竖直(直道)时采信。
-            #   十字只出现在直道、横杠垂直于主线；弯道斜线横穿 ROI 会伪装成横杠，
-            #   用主线竖直度过滤（3 扫描行 center_x 漂移 <= 阈值）。
+            # ()
+            #    ROI 
+            #   3  center_x  <= 
             line_valid = (line_state["line_x"] is not None and
                           line_state["place"] == 0 and
                           line_state["line_straight"])
@@ -1339,7 +1339,7 @@ def run_refcar(pl, uart, proto):
             line_error = process_error(raw_error, last_valid_error)
 
             # -----------------------------
-            # 2. 历史轨迹拟合逻辑（他的算法原样，去掉 turn_state 依赖）
+            # 2.  turn_state 
             # -----------------------------
             if line_error is not None:
                 last_valid_error = line_error
@@ -1357,8 +1357,8 @@ def run_refcar(pl, uart, proto):
             else:
                 lost_count += 1
 
-                # ★丢线不拟合、不按旧误差猛打：连续 LOST_CONFIRM_FRAMES 帧
-                #   才短暂保持一次方向，之后一律直行等线回来。
+                #  LOST_CONFIRM_FRAMES 
+                #   
                 if (
                     place == 1 and
                     lost_count == LOST_CONFIRM_FRAMES and
@@ -1368,7 +1368,7 @@ def run_refcar(pl, uart, proto):
                     fit_mode_active = True
                     fit_mode_frames = 0
                     current_fit_error = fit_virtual_error(error_history)
-                    print("进入历史轨迹拟合模式，拟合误差：", current_fit_error)
+                    print("", current_fit_error)
 
                 if fit_mode_active:
                     fit_mode_frames += 1
@@ -1377,7 +1377,7 @@ def run_refcar(pl, uart, proto):
                         fit_mode_active = False
                         send_error = 0
                         line_state["error"] = 0
-                        print("拟合模式超时，退出")
+                        print("")
                     else:
                         send_error = current_fit_error
                         line_state["error"] = current_fit_error
@@ -1391,18 +1391,18 @@ def run_refcar(pl, uart, proto):
                         line_state["error"] = 0
 
             # -----------------------------
-            # 2.5 V3 路线色环检测（降采样 RGB + 稳定/去重状态机）
-            #     检出色环不影响循线：error_px 照常发，是否停车由 F407 决定。
+            # 2.5 V3  RGB + /
+            #     error_px  F407 
             # -----------------------------
             if SESSION:
                 detected_ring = detect_ring_color(img, cam_w, cam_h, layout)
                 update_ring_detector(detected_ring, now_ms)
 
             # -----------------------------
-            # 3. 十字事件状态机（每个十字只报一次，事件保持 300ms）
+            # 3.  300ms
             # -----------------------------
-            # ★CD 冷却：启动后 2s 内、以及每次触发后 2s 内，都禁止报十字。
-            #   取两个剩余时间的较大者；cross_cd_start_ms=0 表示还没收到 $RUN。
+            # CD  2s  2s 
+            #   cross_cd_start_ms=0  $RUN
             cd_left = 0
             if cross_cd_start_ms:
                 cd_left = max(
@@ -1412,41 +1412,41 @@ def run_refcar(pl, uart, proto):
                     cd_left = 0
 
             if IGNORE_CROSS:
-                # ★第一步：彻底忽略十字——不清零 cross_rearm、不 self-stop，
-                #   不报 $CROSS，flags.bit0 也不置位。管它有没有横杠都照常跑。
+                #  cross_rearm self-stop
+                #    $CROSSflags.bit0 
                 cross_start_ms = 0
                 cross_event_until = 0
                 cross_track = None
             elif cd_left > 0:
-                # ★CD 中：连计时都不做，回来后从零开始确认一条稳定横线
+                # CD 
                 cross_start_ms = 0
                 cross_track = None
             elif has_horizontal_line:
                 cross_rearm = 0
-                # ★换了一条横线就重新计时，避免三条横线之间跳变累计成一次事件
+                # 
                 selected = _hline_selected
                 if selected is not cross_track:
                     cross_track = selected
                     cross_start_ms = now_ms
-                # ★跟踪器已做"连续3帧+抖动滤波"确认，这里不再额外叠加 200ms 延时，
-                #   否则 360mm/s 下会慢半拍冲过十字。确认即触发。
+                # "3+" 200ms 
+                #    360mm/s 
                 if cross_armed and cross_track is not None:
                     cross_armed = False
                     cross_count += 1
                     cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
-                    cross_last_fire_ms = now_ms   # ★触发后重新锁 2 秒 CD
-                    print(">>> 十字事件 #%d 确认 y=%d run=%d seen=%d jitter=%.1f"
+                    cross_last_fire_ms = now_ms   #  2  CD
+                    print(">>>  #%d  y=%d run=%d seen=%d jitter=%.1f"
                           % (cross_count, selected["y"], selected["strength"],
                              selected["seen"], selected["jitter"]))
-                    # ★只发 $CROSS 文本帧让主控计数。
-                    #   2026-12-03 10:50 删掉原来强制发的 proto.error(0,0x01)：
-                    #   那帧 error=0 会让 F407 瞬间直行打乱转向（弯道甩出去），
-                    #   而且 F407 十字已改成只计数不停车，不再需要它。
+                    #  $CROSS 
+                    #   2026-12-03 10:50  proto.error(0,0x01)
+                    #    error=0  F407 
+                    #    F407 
                     try:
-                        uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
+                        uart.write(proto.cross_text(1))  # 1""9
                     except Exception:
                         pass
-                    # ★不自停：继续采图发正常 STEER（带真实误差），巡线不中断。
+                    #  STEER
             else:
                 cross_start_ms = 0
                 cross_track = None
@@ -1454,15 +1454,15 @@ def run_refcar(pl, uart, proto):
                     cross_rearm += 1
                     if cross_rearm >= CROSS_REARM_FRAMES:
                         cross_armed = True
-                        print("十字事件重新武装")
+                        print("")
 
             cross_event = 1 if time.ticks_diff(cross_event_until, time.ticks_ms()) > 0 else 0
 
             # -----------------------------
-            # 4. 感知量（K230 只报告"线在哪"，不做任何控制映射）
-            #    error_px = 线的像素误差(-320~320)，轻度低通仅去像素抖动。
-            #    PD 控制环已在 F407 本地执行，这里没有 STEER_P/D 等控制系数。
-            #    丢线 -> 0（直行等线回来）
+            # 4. K230 ""
+            #    error_px = (-320~320)
+            #    PD  F407  STEER_P/D 
+            #     -> 0
             # -----------------------------
             if raw_error is not None:
                 target_px = raw_error
@@ -1476,8 +1476,8 @@ def run_refcar(pl, uart, proto):
             latest_error_px = int(smooth_error_px)
             latest_flags = (1 if cross_event else 0) | (2 if place == 1 else 0)
 
-            # SD 卡实时日志：把这一帧的感知/决策参数落盘，跑完拔卡分析
-            # 第6列沿用 steer 位置，现在记的是 error_px（感知量）
+            # SD /
+            # 6 steer  error_px
             debug_log(now_ms, clock.fps(), line_state["line_x"],
                       raw_error, send_error, latest_error_px, place,
                       latest_flags, BLACK_GRAY_THRESHOLD,
@@ -1489,7 +1489,7 @@ def run_refcar(pl, uart, proto):
                       cd_left)
 
             # -----------------------------
-            # 5. 绘制显示
+            # 5. 
             # -----------------------------
             if DRAW_LINE_INFO:
                 draw_line_info(
@@ -1509,7 +1509,7 @@ def run_refcar(pl, uart, proto):
             pl.show_image()
 
             # -----------------------------
-            # 6. 定时发送串口（20ms 周期，AA55 0x22 STEER）
+            # 6. 20ms AA55 0x22 STEER
             # -----------------------------
             current_time = time.ticks_ms()
             if time.ticks_diff(current_time, last_uart_send_time) >= UART_SEND_INTERVAL_MS:
@@ -1542,17 +1542,17 @@ def run_refcar(pl, uart, proto):
                     gc.collect()
 
     except KeyboardInterrupt:
-        print("\n程序停止")
+        print("\n")
 
     except Exception as e:
-        print("程序报错：", e)
+        print("", e)
 
     finally:
-        # ★ uart/pl 都是 launcher 的，退出 App 不能 deinit/destroy（否则 launcher 死）
-        print("资源已释放")
+        #  uart/pl  launcher  App  deinit/destroy launcher 
+        print("")
 
 # =====================================================
-# GUI 外壳（我们 v7.1 同款：launcher 注册 + 触摸返回 + 崩溃弹窗）
+# GUI  v7.1 launcher  +  + 
 # =====================================================
 class App(BaseApp):
     def __init__(self, app_manager):
@@ -1568,19 +1568,19 @@ class App(BaseApp):
         self.app_manager = app_manager
         self.config = app_manager.config
         self.text_config = app_manager.text_config
-        super().__init__(app_manager, name="寻线循迹", icon=img_bg)
+        super().__init__(app_manager, name="", icon=img_bg)
         self.uart = getattr(app_manager, "uart", None)
         self.pl = app_manager.pl
 
     def initialize(self):
-        # ★ 无描述页：点图标直接开跑（2026-11-25 用户要求去掉介绍/启动页）
+        #  2026-11-25 /
         self._on_start(None)
 
     def _on_start(self, evt):
         try:
-            # ★ 真机 launcher 环境没有 Display 全局（2026-11-25 实机崩溃定位：
-            #   原 Debug 箭头覆盖层 Display.show_image 在此 NameError，
-            #   把 run_refcar 整个拦掉）。OSD 统一走 pl.osd_img，勿用 Display。
+            #   launcher  Display 2026-11-25 
+            #    Debug  Display.show_image  NameError
+            #    run_refcar OSD  pl.osd_img Display
             proto = Proto()
             run_refcar(self.pl, self.uart, proto)
         except Exception as e:
@@ -1597,10 +1597,10 @@ class App(BaseApp):
                 pass
             try:
                 self.model_dialog.show(
-                    title="寻线程序错误",
+                    title="",
                     content=str(e),
                     icon_symbol=lv.SYMBOL.WARNING,
-                    btn_texts=["确定"],
+                    btn_texts=[""],
                     width=480, height=300)
             except Exception:
                 pass
