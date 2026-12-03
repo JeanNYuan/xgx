@@ -58,7 +58,7 @@ _debug_log_last    = 0
 
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
               flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen,
-              straight=0, cd_left=0):
+              straight=0, hthick=0, cd_left=0):
     """ SD  CSV"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
@@ -66,7 +66,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     if not _debug_log_init:
         try:
             with open(DEBUG_LOG_PATH, "w") as f:
-                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen,straight,cd_left\n")
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen,straight,hthick,cd_left\n")
             _debug_log_init = True
             _debug_log_last = -DEBUG_LOG_INTERVAL
         except Exception:
@@ -76,7 +76,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     _debug_log_last = now_ms
     try:
         with open(DEBUG_LOG_PATH, "a") as f:
-            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d,%d,%d\n" %
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d,%d,%d,%d\n" %
                     (now_ms, int(fps),
                      -1 if line_x is None else line_x,
                      -9999 if raw_error is None else raw_error,
@@ -85,7 +85,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
                      -1 if thr is None else thr,
                      1 if fit else 0, lost, cross,
                      -9999 if fiterr is None else fiterr,
-                     -1 if hbest is None else hbest, hcnt, hseen, straight, cd_left))
+                     -1 if hbest is None else hbest, hcnt, hseen, straight, hthick, cd_left))
     except Exception:
         pass
 
@@ -111,11 +111,17 @@ CROSS_EVENT_HOLD_MS  = 300
 #   (hbest 6~8)/
 CROSS_ARM_DELAY_MS   = 2000
 # 
-HLINE_MIN_RUN        = 3      # 8px/640  24px
-HLINE_MATCH_PX       = 24     #  y 
-HLINE_MIN_FRAMES     = 3      # 3 @25fps120ms
-HLINE_JITTER_MAX     = 12     #  EMA 
-HLINE_MAX_BANDS      = 3      #  3 
+# HLINE_MIN_RUN must exceed the main line width, otherwise the vertical
+# line itself is detected as a horizontal bar. MIN_LINE_POINTS=5 means the
+# line is >=5 samples wide; log hbest is usually 8~9, so use 6.
+HLINE_MIN_RUN        = 6      # px step 8 -> must be larger than line width
+HLINE_MATCH_PX       = 24     # same bar y tolerance in real px
+HLINE_MIN_FRAMES     = 3      # consecutive frames to confirm (3 @25fps ~120ms)
+HLINE_JITTER_MAX     = 12     # max EMA jitter of bar y
+HLINE_MAX_BANDS      = 3      # track up to 3 bars
+# A true cross bar is THIN (few scan rows). A vertical/diagonal line is THICK
+# (spans most of ROI height). Drop bands thicker than this.
+HLINE_MAX_THICK_PX   = 48
 
 # ----  + V3 ----
 # $RUN / $RUN,<session> $STOP 
@@ -170,6 +176,8 @@ MIN_LINE_POINTS = 5
 #   ROI 
 #    ROI + LINE_SPACE 
 LINE_ROI_BASE = (60, 400, 520, 80)
+# STRAIGHTNESS ROI: taller vertical span so a curve shows clear x drift.
+STRAIGHT_ROI_BASE = (60, 150, 520, 330)
 #  ROI (270,20,100,100) 
 #    has_horizontal_line  False
 #   ""
@@ -616,17 +624,24 @@ def get_vertical_line_position_from_gray(img, roi, layout):
 
 
 def get_line_centers_per_row(img, roi, layout):
-    """ 3  x None
+    """Sample line center x over a TALL vertical span for straightness test.
 
-     3  center_x 
-    
+    Bottom-only 3 rows are too close (a curve still looks vertical there).
+    Sample 6 rows spread across most of the image height so a curve shows
+    clear horizontal drift, while a straight shows nearly constant x.
     """
     x, y, w, h = roi
-    scan_ys = [y + h * 2 // 3, y + h * 3 // 4, y + h * 7 // 8]
+    # spread scan rows across the full ROI height (not just bottom)
+    scan_ys = [
+        y + h * 1 // 6, y + h * 2 // 6, y + h * 3 // 6,
+        y + h * 4 // 6, y + h * 5 // 6, y + h * 6 // 6 - 1,
+    ]
     x_end = x + w
     centers = []
 
     for yy in scan_ys:
+        if yy < 0:
+            yy = 0
         in_run = False
         run_start = 0
         run_count = 0
@@ -672,9 +687,10 @@ def get_line_centers_per_row(img, roi, layout):
 
 
 def is_line_near_vertical(centers):
-    """3  2  x """
+    """Line is near vertical (straight) if enough rows have a line and the
+    horizontal drift across the tall span is small."""
     valid = [c for c in centers if c is not None]
-    if len(valid) < 2:
+    if len(valid) < 3:
         return False
     return max(valid) - min(valid) <= LINE_STRAIGHT_MAX_DRIFT_PX
 
@@ -749,7 +765,18 @@ def get_horizontal_bands(img, roi, layout, line_x=None):
                 band["y"] = yy
         else:
             bands.append({"y": yy, "strength": strength, "y_last": yy,
-                          "y_sum": yy, "n": 1})
+                          "y_first": yy, "y_sum": yy, "n": 1})
+
+    # THICKNESS FILTER: a real cross bar is thin (few scan rows). A vertical
+    # line scanned row-by-row yields qualifying rows across the whole ROI and
+    # merges into one THICK band -> drop it. This is the main guard against
+    # the vertical line / curve diagonal being mistaken as a cross bar.
+    thin = []
+    for b in bands:
+        b["thick"] = b["y_last"] - b["y_first"]
+        if b["thick"] <= HLINE_MAX_THICK_PX:
+            thin.append(b)
+    bands = thin
 
     bands.sort(key=lambda b: b["strength"], reverse=True)
     return bands[:HLINE_MAX_BANDS]
@@ -816,6 +843,11 @@ def update_hline_tracker(bands, now_ms, line_valid):
             if best is None or track["strength"] > best["strength"]:
                 best = track
     _hline_selected = best
+    # CROSS only valid when the line is near vertical (straight section).
+    # A cross never appears on a curve; on curves the diagonal line mimics a
+    # horizontal bar, so gate the whole decision on line_valid (straightness).
+    if not line_valid:
+        return False
     return best is not None
 
 
@@ -895,6 +927,7 @@ def get_line_state(img, cam_w, cam_h, layout):
     sy = cam_h / BASE_HEIGHT
 
     line_roi = limit_roi(scale_roi(LINE_ROI_BASE, sx, sy), cam_w, cam_h)
+    straight_roi = limit_roi(scale_roi(STRAIGHT_ROI_BASE, sx, sy), cam_w, cam_h)
     horizontal_roi = limit_roi(scale_roi(HORIZONTAL_ROI_BASE, sx, sy), cam_w, cam_h)
 
     line_x = get_vertical_line_position_from_gray(img, line_roi, layout)
@@ -939,7 +972,7 @@ def get_line_state(img, cam_w, cam_h, layout):
     horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
     # 
-    line_centers = get_line_centers_per_row(img, line_roi, layout)
+    line_centers = get_line_centers_per_row(img, straight_roi, layout)
     line_straight = is_line_near_vertical(line_centers)
 
     place = 1 if line_x is None else 0
@@ -1486,6 +1519,7 @@ def run_refcar(pl, uart, proto):
                       line_state["hline_count"],
                       _hline_selected["seen"] if _hline_selected else 0,
                       1 if line_state["line_straight"] else 0,
+                      _hline_selected["thick"] if _hline_selected else 0,
                       cd_left)
 
             # -----------------------------
