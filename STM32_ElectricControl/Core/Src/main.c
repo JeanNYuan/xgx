@@ -97,7 +97,7 @@ void SystemClock_Config(void);
 #define MIDDLE_TRIGGER_CURVES       2U      /* 过几个弯后触发圆环任务 */
 #define MIDDLE_STRAIGHT_CONFIRM_MS  500U    /* 直道稳定多久算"回到直道" */
 #define MIDDLE_AFTER_ALIGN_MS       5000U   /* 对准停稳后保持 5s 再恢复巡线 */
-#define MIDDLE_APPROACH_SPEED       120.0f  /* 触发后巡线降速 */
+#define MIDDLE_APPROACH_SPEED       120.0f  /* 接近阶段直行速度(诊断用) */
 #define MIDDLE_LINE_SPEED           360.0f  /* 恢复巡线速度 */
 
 static uint8_t  middle_curve_count;       /* 已完成弯道数 */
@@ -107,6 +107,7 @@ static bool     middle_triggered;         /* 已触发降速+开摄像头 */
 static bool     middle_align_done;        /* 圆环已对准停稳 */
 static uint32_t middle_align_done_ms;
 static bool     middle_line_resumed;      /* 已恢复 360 巡线 */
+static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
 #endif
 
 #if defined(ZDT42_VISION_TARGET)
@@ -258,7 +259,9 @@ int main(void)
 #if MIDDLE_BLOCK_BOOT_APPROACH
     /* 巡线 → 过弯 → 回直道 → 降速120+开物块摄像头 → 对齐圆环 → 停5s → 恢复360。
        直道/弯道由 K230 巡线板 flags.bit2 提供（放弃十字检测后仅上报此位）。
-       状态: 0=360巡线数弯  1=120巡线等圆环  2=物块对准中  3=已恢复360 */
+       接近阶段的行为与 b474c46 一致：停止巡线接管，改为 Chassis 直行 120 +
+       BlockVision 闭环接管（dx->底盘前后 dy->6号龙门架），而不是继续巡线。 */
+    static bool middle_approach_started;
     uint32_t now = HAL_GetTick();
     const uint8_t MIDDLE_STRAIGHT_FLAG = 0x04U;
 
@@ -272,19 +275,23 @@ int main(void)
     }
     else if (middle_triggered)
     {
-        /* 已降速 120 并开物块摄像头：继续巡线接近，等圆环进中心带。
-           BlockVision 检测到 state=2 会 Chassis_Stop 并置 vision_enabled=0，
-           随后切自动对准（dx->底盘前后, dy->6号龙门架）。 */
-        if (robot_can.vision_enabled)
+        /* 接近阶段：不再巡线，物块视觉接管。
+           BlockVision 内部：圆环进中心带(state=2)先停车，再切自动对准闭环。 */
+        if (!middle_approach_started)
         {
-            LineFollow_Update();
+            LineFollow_Pause();          /* 停巡线接管底盘 */
+            BlockVision_EnableMiddleWatch(1U);  /* 开右侧物块摄像头盯圆环 */
+            (void)Chassis_SetVelocity(&middle_velocity);  /* 120mm/s 直行接近 */
+            middle_approach_started = true;
         }
+        /* 对准停稳：记录时刻；BlockVision 内部已冻结底盘与龙门架。 */
         if (!middle_align_done && BlockVision_MiddleStage() == 2U)
         {
             middle_align_done = true;
             middle_align_done_ms = now;
             Chassis_Stop();
         }
+        /* 停满 5 秒：关物块视觉，恢复 360 巡线。 */
         if (middle_align_done && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
         {
             BlockVision_SetEnabled(false);
@@ -328,15 +335,10 @@ int main(void)
                         }
                         if (middle_curve_count >= MIDDLE_TRIGGER_CURVES)
                         {
-                            /* 触发：降速 120 + 开右侧物块摄像头盯圆环。 */
-                            (void)LineFollow_SetSpeed(MIDDLE_APPROACH_SPEED);
-                            BlockVision_EnableMiddleWatch(1U);
+                            /* 触发：进入接近阶段，由上面的 middle_triggered 分支接管。 */
                             middle_triggered = true;
                         }
                     }
-                }
-                else
-                {
                 }
             }
         }
