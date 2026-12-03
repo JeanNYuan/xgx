@@ -87,8 +87,9 @@ void SystemClock_Config(void);
 
 /* 上电第二块（中间块）接近模式：
    1 = 不跑巡线，底盘低速(120mm/s)直行，物块 K230 只盯第二块，对准后 F407 停车
-   0 = 原行为：上电 360mm/s 纯巡线，物块视觉只在任务/action14 时启用 */
-#define MIDDLE_BLOCK_BOOT_APPROACH 1
+   0 = 单独测巡线：上电 360mm/s 纯巡线，遇十字由 OnCross 停车（含 2s CD）；
+       物块视觉只在任务/action14 时启用。当前切到此模式做巡线+十字联调。 */
+#define MIDDLE_BLOCK_BOOT_APPROACH 0
 
 #if MIDDLE_BLOCK_BOOT_APPROACH
 /* 上电先静止 5 秒等 K230 开机；放行条件 = 物块板收到有效 $P。
@@ -313,12 +314,18 @@ int main(void)
         ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
         ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
 #else
-    /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
-       物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */
+    /* 单独测巡线：上电 360mm/s 巡线，遇十字 OnCross 停车（含 2s CD）。
+       Mission 取放阶段会 PauseVision 让出底盘；手动接管时 vision_enabled=0。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
+    /* 让上位机 0x23 显示"巡线中(遇十字停)"，帧数/RUN 数照常上报。 */
+    middle_watch_debug =
+        4U |                                            /* bit2 巡线有帧 */
+        (3U << 3) |                                     /* 阶段3=巡线中 */
+        ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
+        ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
 #endif
     BlockVision_Update();
     Mission_Update();
