@@ -85,34 +85,24 @@ void SystemClock_Config(void);
    needs in order to have something to switch off. */
 #define CHASSIS_BOOT_MODE 1
 
-/* 圆环任务模式：在 b474c46 主循环结构上加"巡线到直道才触发接近"。
-   主循环五阶段（严格沿用 b474c46 的握手/门控节奏）：
-     phase0 上电静止 5s 等 K230 开机，每 500ms 发 $RUN 唤醒巡线板
-     phase1 360 巡线数弯（flags.bit2 直道判据），过 MIDDLE_TRIGGER_CURVES 个弯回直道→进入接近
-     phase2 接近：停巡线 + 开右侧物块摄像头，等物块板 >=3 帧 $P 才放行 120mm/s 直行；
-            圆环进中心带(state=2) 停车 → 切物块闭环自动对准(dx底盘 dy龙门架)
-     phase3 对准停稳后保持 5s
-     phase4 恢复 360 巡线走完剩余赛道 */
+/* 上电第二块（中间块）接近模式：
+   1 = 不跑巡线，底盘低速(120mm/s)直行，物块 K230 只盯第二块，对准后 F407 停车
+   0 = 原行为：上电 360mm/s 纯巡线，物块视觉只在任务/action14 时启用 */
 #define MIDDLE_BLOCK_BOOT_APPROACH 1
 
 #if MIDDLE_BLOCK_BOOT_APPROACH
-#define MIDDLE_BOOT_WAIT_MS         5000U   /* 上电静止等 K230 开机 */
-#define MIDDLE_RUN_RETRY_MS          500U   /* 每 500ms 发 $RUN 唤醒巡线板 */
-#define MIDDLE_BLOCK_MIN_FRAMES        3U   /* 物块板有效 $P 帧 = 摄像头已跑起来 */
-#define MIDDLE_TRIGGER_CURVES          2U   /* 过几个弯后触发圆环任务 */
-#define MIDDLE_STRAIGHT_CONFIRM_MS   500U   /* 直道稳定多久算"回到直道" */
-#define MIDDLE_AFTER_ALIGN_MS       5000U   /* 对准停稳后保持 5s 再恢复巡线 */
-#define MIDDLE_LINE_SPEED           360.0f  /* 巡线速度 */
-
-static uint8_t  middle_phase;             /* 0上电等K230 1巡线数弯 2接近 3对准停5s 4恢复巡线 */
-static uint32_t middle_last_run_ms;       /* 上次发 $RUN 时刻 */
-static bool     middle_block_ready;       /* 物块板已收到 >=3 帧 $P */
-static bool     middle_approach_inited;   /* 接近阶段初始化(Pause/开摄像头)是否已做一次 */
-static bool     middle_started;           /* 已放行 120 直行 */
-static uint8_t  middle_curve_count;       /* 已完成弯道数 */
-static bool     middle_in_curve;          /* 当前在弯道 */
-static uint32_t middle_straight_since_ms; /* 进入直道时刻，0=不在直道 */
-static uint32_t middle_align_done_ms;     /* 对准停稳时刻，0=未完成 */
+/* 上电先静止 5 秒等 K230 开机；放行条件 = 物块板收到有效 $P。
+   巡线 K230 是被动设备，5 秒后由 F407 主动发 $RUN 唤醒并保持运行，
+   但它的 STEER 帧不作为放行条件（主循环 armed=false，不接管底盘）。 */
+#define MIDDLE_BOOT_WAIT_MS      5000U
+#define MIDDLE_RUN_RETRY_MS       500U
+#define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板有效 $P 帧 = 摄像头已跑起来 */
+#define MIDDLE_AFTER_ALIGN_MS     5000U /* 对准停稳后保持 5 秒，再恢复巡线 */
+static bool middle_started;
+static bool middle_block_ready;
+static uint32_t middle_last_run_ms;
+static uint32_t middle_align_done_ms; /* 对准完成时刻，0=未完成；5秒后恢复巡线 */
+static bool middle_line_resumed;      /* 已恢复巡线，进入正常巡线阶段 */
 static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
 #endif
 
@@ -229,7 +219,8 @@ int main(void)
   BlockVision_Init(&huart2);
   Mission_Init();
 #if MIDDLE_BLOCK_BOOT_APPROACH
-  /* 上电不巡线、不动：phase0 静止 5s 等 K230 开机，主循环里再唤醒与巡线。 */
+  /* 上电先不动：等 5 秒 + 两块 K230 握手成功，主循环才给 120mm/s 直行速度。 */
+  BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
   robot_can.vision_enabled = 0U;
 #else
   LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
@@ -262,139 +253,72 @@ int main(void)
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
 #if MIDDLE_BLOCK_BOOT_APPROACH
+    /* 上电第二块接近 → 对准 → 恢复巡线 全流程：
+       1) 先静止 5 秒等 K230 开机；
+       2) 5 秒后每 500ms 发 $RUN 唤醒巡线 K230（被动设备），但不用它的帧当放行条件；
+       3) 物块板收到有效 $P 就放行 120mm/s 直行；
+       4) 第二块进中心带 → 停车 → 复用物块闭环自动对准；
+       5) 对准停稳后保持 5 秒（供后续云台/夹爪操作预留），
+          随后关物块视觉、恢复 360mm/s 正常巡线；
+       6) 巡线中遇到十字 → OnCross() 停车。 */
     uint32_t now = HAL_GetTick();
-    const uint8_t MIDDLE_STRAIGHT_FLAG = 0x04U;
-
-    switch (middle_phase)
+    if (middle_line_resumed)
     {
-    case 0: /* 上电静止 5s 等 K230 开机，每 500ms 发 $RUN 唤醒巡线板 */
-        Chassis_Stop();
+        /* 正常巡线：armed=true，LineFollow_Update 接管底盘，遇十字由 OnCross 停。 */
+        LineFollow_Update();
+    }
+    else if (now >= MIDDLE_BOOT_WAIT_MS)
+    {
         if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
         {
             middle_last_run_ms = now;
-            LineFollow_SendRun();
+            LineFollow_SendRun();   /* 保持巡线板运行，恢复时可直接接管 */
         }
-        if (now >= MIDDLE_BOOT_WAIT_MS)
-        {
-            LineFollow_Start();        /* armed=true，开始 360 巡线 */
-            robot_can.vision_enabled = 1U;
-            middle_phase = 1U;
-        }
-        break;
-
-    case 1: /* 360 巡线：用 flags.bit2 数弯道完成，够数且回直道→进入接近 */
-        if (robot_can.vision_enabled)
-        {
-            LineFollow_Update();
-        }
-        if (line_follow.received_frames > 0U)
-        {
-            bool straight = ((line_follow.flags & MIDDLE_STRAIGHT_FLAG) != 0U);
-            if (!straight)
-            {
-                middle_in_curve = true;
-                middle_straight_since_ms = 0U;
-            }
-            else if (middle_in_curve)
-            {
-                if (middle_straight_since_ms == 0U)
-                {
-                    middle_straight_since_ms = now;
-                }
-                else if ((now - middle_straight_since_ms) >= MIDDLE_STRAIGHT_CONFIRM_MS)
-                {
-                    middle_in_curve = false;
-                    middle_straight_since_ms = 0U;
-                    if (middle_curve_count < 255U)
-                    {
-                        ++middle_curve_count;
-                    }
-                    if (middle_curve_count >= MIDDLE_TRIGGER_CURVES)
-                    {
-                        middle_phase = 2U;   /* 进入接近阶段 */
-                    }
-                }
-            }
-        }
-        break;
-
-    case 2: /* 接近：停巡线 + 开右侧物块摄像头；等物块板 $P 帧起来才放行 120 直行 */
-        /* ★初始化只做一次：Pause/EnableMiddleWatch 每帧重调会把物块视觉状态
-           (phase_seen/processed/aligned_count) 反复清零，导致永远到不了 state=2。 */
-        if (!middle_approach_inited)
-        {
-            LineFollow_Pause();                  /* 停巡线接管底盘(只一次) */
-            BlockVision_EnableMiddleWatch(1U);   /* 开物块摄像头盯圆环(只一次) */
-            middle_approach_inited = true;
-        }
-        /* 保持发 $RUN 让巡线板别停(恢复时可直接接管) */
-        if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
-        {
-            middle_last_run_ms = now;
-            LineFollow_SendRun();
-        }
+        /* armed=false：只解析/计数，不接管底盘。 */
+        LineFollow_Update();
         if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
         {
             middle_block_ready = true;
         }
-        /* 物块摄像头起来了才放行 120 直行(只设一次，避免覆盖后续对准停车) */
         if (!middle_started && middle_block_ready)
         {
             (void)Chassis_SetVelocity(&middle_velocity);
             middle_started = true;
         }
-        /* 圆环进中心带(state=2)：BlockVision 内部已停车并切闭环对准 */
-        if (middle_started && BlockVision_MiddleStage() == 2U && middle_align_done_ms == 0U)
+        /* 对准停稳：记录时刻；BlockVision 内部已冻结底盘与龙门架。 */
+        if (!middle_align_done_ms && BlockVision_MiddleStage() == 2U)
         {
             middle_align_done_ms = now;
             Chassis_Stop();
         }
-        if (middle_align_done_ms != 0U)
-        {
-            middle_phase = 3U;   /* 已停稳，进入 5s 保持 */
-        }
-        break;
-
-    case 3: /* 对准停稳后保持 5s */
-        Chassis_Stop();
-        if ((now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
+        /* 停满 5 秒：关物块视觉避免与巡线抢底盘，再恢复巡线。 */
+        if (middle_align_done_ms && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
         {
             BlockVision_SetEnabled(false);
-            LineFollow_SetSpeed(MIDDLE_LINE_SPEED);
             LineFollow_Start();
             robot_can.vision_enabled = 1U;
-            middle_phase = 4U;
+            middle_line_resumed = true;
         }
-        break;
-
-    default: /* 4：恢复 360 巡线，走完剩余赛道 */
-        if (robot_can.vision_enabled)
-        {
-            LineFollow_Update();
-        }
-        break;
+    }
+    else
+    {
+        Chassis_Stop();
     }
     middle_watch_debug =
         (middle_block_ready ? 1U : 0U) |
         (middle_started ? 2U : 0U) |
         (line_follow.received_frames >= 3U ? 4U : 0U) |
-        ((middle_phase & 3U) << 3) |
+        ((middle_line_resumed ? 3U : (BlockVision_MiddleStage() & 3U)) << 3) |
         ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
         ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
-        ((middle_curve_count < 255U ? middle_curve_count : 255U) << 24);
+        ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
 #else
-    /* 单独测巡线：上电 360mm/s 巡线。
-       Mission 取放阶段会 PauseVision 让出底盘；手动接管时 vision_enabled=0。 */
+    /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
+       物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */
     if (robot_can.vision_enabled)
     {
       LineFollow_Update();
     }
-    /* 让上位机 0x23 显示"巡线中"，帧数/RUN 数照常上报。 */
-    middle_watch_debug =
-        4U |                                            /* bit2 巡线有帧 */
-        (3U << 3) |                                     /* 阶段3=巡线中 */
-        ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
-        ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
 #endif
     BlockVision_Update();
     Mission_Update();
