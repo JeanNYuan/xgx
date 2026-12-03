@@ -358,7 +358,7 @@ def main():
             last_send = now
 
         if DEBUG_MODE:
-            order = "".join(detect(img)[0])
+            order = detect(img)[0]   # detect 返回 (order, slots)，order 已是 str；不要再 str.join(str)
             draw_debug(img, {}, order, dx, dy, deg_x100 / 100.0, aligned)
             Display.show_image(img)
         print("fps:%.1f ph:%d target:%s color:%s dx:%d dy:%d deg:%d aligned:%d state:%d taken:%s"
