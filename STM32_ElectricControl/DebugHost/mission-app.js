@@ -93,6 +93,9 @@ function render(){
   text("dxLive",blockLive?status.dx:"—");text("dyLive",blockLive?status.dy:"—");text("degLive",blockLive?(status.deg/100).toFixed(2):"—");text("alignedLive",blockLive?(status.aligned?"是":"否"):"—");
   text("lineLink","循迹视觉："+([1,5].includes(status.state)?status.lineAge<500?"输入更新中":"等待/断流":"未接管底盘"));
   text("blockLink","夹爪视觉："+(status.state===3?blockLive?"阶段"+status.blockPhase+" · "+char(status.blockColor):"等待当前阶段帧":"待命"));text("duplicates","重复/旧色环已忽略："+status.duplicates);
+  if(status.middle!==undefined){const m=status.middle>>>0;const bf=m&255,started=!!(m&2),lf=(m>>>8)&255,rf=(m>>>24)&255;
+   text("lineLink","循迹视觉："+([1,5].includes(status.state)?status.lineAge<500?"输入更新中":"等待/断流":"未接管底盘")+" · 帧"+lf+(m&4?" 已握上":" 无帧")+" RUN"+rf);
+   text("blockLink","夹爪视觉："+(status.state===3?blockLive?"阶段"+status.blockPhase+" · "+char(status.blockColor):"待命")+" · 帧"+bf+(started?" 已放行直行":" 等待放行"));}
  }
  const current=stageIndex(status);for(const el of document.querySelectorAll("[data-flow]")){const n=Number(el.dataset.flow);el.classList.toggle("current",live&&n===current);el.classList.toggle("done",live&&n<current);}
  text("firmware","固件："+(base?({1:"ROBOT_CAN",2:"ZDT42_VISION",3:"ROBOT_MISSION"})[base.firmware]??base.firmware:"—"));text("uptime","运行时间："+(base?(base.time/1000).toFixed(1)+" s":"—"));

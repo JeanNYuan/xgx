@@ -38,6 +38,8 @@ static uint32_t last_config_ms;
 static uint32_t last_servo_ms;
 #if defined(ZDT42_VISION_TARGET)
 static uint32_t last_mission_ms;
+/* main.c 维护的上电第二块接近模式握手状态 */
+extern volatile uint32_t middle_watch_debug;
 #endif
 static bool awaiting;
 static uint32_t waiting_sequence, waiting_count;
@@ -344,6 +346,7 @@ static void MissionTelemetry(uint32_t now)
  for(unsigned i=0;i<32;i++)Put32(p+8+4*i,values[i]);
  PutFloat(p+136,mission.line_speed);Put32(p+140,mission.completed_steps);
  Put32(p+144,3U);Put32(p+148,Mission_QueriedGroup());Put32(p+152,Mission_GroupHash(Mission_QueriedGroup()));
+ Put32(p+156,middle_watch_debug);   /* 上电第二块握手/放行状态，见 main.c 注释 */
  (void)Queue(0x23,now,p,sizeof(p));
 }
 #endif

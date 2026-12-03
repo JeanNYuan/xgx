@@ -91,16 +91,22 @@ void SystemClock_Config(void);
 #define MIDDLE_BLOCK_BOOT_APPROACH 1
 
 #if MIDDLE_BLOCK_BOOT_APPROACH
-/* 上电先静止 5 秒等两块 K230 开机，再握手确认两边都在线，才允许直行。 */
+/* 上电先静止 5 秒等 K230 开机；放行条件 = 物块板收到有效 $P。
+   巡线 K230 是被动设备，5 秒后由 F407 主动发 $RUN 唤醒并保持运行，
+   但它的 STEER 帧不作为放行条件（主循环 armed=false，不接管底盘）。 */
 #define MIDDLE_BOOT_WAIT_MS      5000U
 #define MIDDLE_RUN_RETRY_MS       500U
-#define MIDDLE_LINE_MIN_FRAMES    3U   /* 巡线板连续 STEER 帧 = 摄像头已跑起来 */
-#define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板 $P 帧 = 摄像头已跑起来 */
+#define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板有效 $P 帧 = 摄像头已跑起来 */
 static bool middle_started;
-static bool middle_line_ready;
 static bool middle_block_ready;
 static uint32_t middle_last_run_ms;
 static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
+#endif
+
+#if defined(ZDT42_VISION_TARGET)
+/* 0x23 联调遥测 payload+156：bit0 物块就绪 bit1 已起步 bit2 巡线有帧，
+   byte1 巡线帧数低8位，byte2 物块帧数低8位，byte3 RUN 发送数低8位。 */
+volatile uint32_t middle_watch_debug;
 #endif
 
 #if defined(CAN_BENCH_HSI16)
@@ -243,42 +249,43 @@ int main(void)
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
 #if MIDDLE_BLOCK_BOOT_APPROACH
-    /* 上电第二块接近模式：先静止，5 秒后与两块 K230 握手；
-       两边都在线才给 120mm/s 直行，第二块对准后 BlockVision_Update() 直接停车。 */
-    if (!middle_started)
+    /* 上电第二块接近模式：
+       1) 先静止 5 秒等 K230 开机；
+       2) 5 秒后每 500ms 主动发 $RUN 唤醒巡线 K230（它是被动的，不发就不会有帧），
+          但绝不用“是否收到巡线帧”当启动条件；
+       3) 物块板收到有效 $P 就放行 120mm/s 直行；
+       4) 巡线 K230 保持运行（不发 $STOP），它的 STEER 帧只解析计数、不接管底盘。 */
+    uint32_t now = HAL_GetTick();
+    if (now >= MIDDLE_BOOT_WAIT_MS)
     {
-        uint32_t now = HAL_GetTick();
-        if (now < MIDDLE_BOOT_WAIT_MS)
+        if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
         {
-            Chassis_Stop();
+            middle_last_run_ms = now;
+            LineFollow_SendRun();
         }
-        else if (!middle_line_ready || !middle_block_ready)
+        /* armed=false：只解析/计数，绝不接管底盘，也不需要巡线有帧才放行。 */
+        LineFollow_Update();
+        if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
         {
-            /* armed=false：LineFollow_Update() 只解析/计数，绝不接管底盘。 */
-            if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
-            {
-                middle_last_run_ms = now;
-                LineFollow_SendRun();     /* 每 500ms 唤醒巡线板，直到收到 STEER */
-            }
-            LineFollow_Update();
-            if (line_follow.received_frames >= MIDDLE_LINE_MIN_FRAMES)
-            {
-                middle_line_ready = true;
-            }
-            if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
-            {
-                middle_block_ready = true;
-            }
-            Chassis_Stop();
+            middle_block_ready = true;
         }
-        else
+        if (!middle_started && middle_block_ready)
         {
-            /* 握手完成：停掉巡线输出，避免残留 STEER 干扰；随后才给直行速度。 */
-            LineFollow_Pause();
             (void)Chassis_SetVelocity(&middle_velocity);
             middle_started = true;
         }
     }
+    else
+    {
+        Chassis_Stop();
+    }
+    middle_watch_debug =
+        (middle_block_ready ? 1U : 0U) |
+        (middle_started ? 2U : 0U) |
+        (line_follow.received_frames >= 3U ? 4U : 0U) |
+        ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
+        ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
+        ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);
 #else
     /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
        物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */
