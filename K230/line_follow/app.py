@@ -57,7 +57,7 @@ _debug_log_last    = 0
 
 
 def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
-              flags, thr, fit, lost, cross, fiterr, hbest):
+              flags, thr, fit, lost, cross, fiterr, hbest, hcnt, hseen):
     """一帧关键参数追加到 SD 卡 CSV；任何异常都吞掉，绝不影响循线主循环。"""
     global _debug_log_init, _debug_log_last
     if not DEBUG_LOG_ENABLE:
@@ -65,7 +65,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     if not _debug_log_init:
         try:
             with open(DEBUG_LOG_PATH, "w") as f:
-                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest\n")
+                f.write("t_ms,fps,line_x,raw_err,send_err,steer,place,flags,thr,fit,lost,cross,fiterr,hbest,hcnt,hseen\n")
             _debug_log_init = True
             _debug_log_last = -DEBUG_LOG_INTERVAL
         except Exception:
@@ -75,7 +75,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
     _debug_log_last = now_ms
     try:
         with open(DEBUG_LOG_PATH, "a") as f:
-            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d\n" %
+            f.write("%d,%d,%s,%s,%s,%d,%d,%d,%s,%d,%d,%d,%s,%d,%d,%d\n" %
                     (now_ms, int(fps),
                      -1 if line_x is None else line_x,
                      -9999 if raw_error is None else raw_error,
@@ -84,7 +84,7 @@ def debug_log(now_ms, fps, line_x, raw_error, send_error, steer, place,
                      -1 if thr is None else thr,
                      1 if fit else 0, lost, cross,
                      -9999 if fiterr is None else fiterr,
-                     -1 if hbest is None else hbest))
+                     -1 if hbest is None else hbest, hcnt, hseen))
     except Exception:
         pass
 
@@ -106,6 +106,12 @@ IGNORE_CROSS         = False  # False=检测十字并报 $CROSS + flags.bit0，F
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300
+# ★十字横线滤波参数：多候选分别跟踪，避免三条横线时位置跳变误触发
+HLINE_MIN_RUN        = 3      # 连续黑采样点门限（8px/点，640 基准下 24px）
+HLINE_MATCH_PX       = 24     # 同一条横线的 y 容差（实际像素）
+HLINE_MIN_FRAMES     = 5      # 同一条横线连续可见帧数
+HLINE_JITTER_MAX     = 12     # 同一条横线位置抖动 EMA 上限
+HLINE_MAX_BANDS      = 3      # 画面里最多跟踪 3 条横线
 
 # ---- 主控触发式启停 + V3 会话（文本指令）----
 # $RUN / $RUN,<session> 开始或继续寻线；$STOP 暂停输出。默认待命。
@@ -163,6 +169,9 @@ LINE_ROI_BASE = (60, 400, 520, 80)
 HORIZONTAL_ROI_BASE = (240, 60, 160, 360)
 # 最近一帧横线检测的最佳连续黑像素数（仅调试日志用）
 _hline_best_count = 0
+# 多横线跟踪器（每条横线独立跟踪，避免三条横线之间跳变污染滤波）
+_hline_tracks = []
+_hline_selected = None
 
 CALIB_CENTER_BASE = 320
 
@@ -599,24 +608,26 @@ def get_vertical_line_position_from_gray(img, roi, layout):
     return center_sum // weight_sum
 
 
-def get_horizontal_line_from_gray(img, roi, layout):
-    """检测十字横杠：统计每一行"连续"黑像素长度，而不是整行黑像素总数。
+def get_horizontal_bands(img, roi, layout, line_x=None):
+    """找出画面中全部横向黑杠候选（最多 HLINE_MAX_BANDS 条）。
 
-    竖线在某行只会贡献 1~2 个采样点；十字横杠会横向连续贡献很多点。
-    这样 ROI 可以放宽到覆盖整条赛道，仍不会被普通竖线误触发。
+    开机瞬间整幅画面可能是黑的：此时一行会全是黑点，必须当成无效帧丢掉，
+    否则最简单的 run 门限会在摄像头稳定前直接误报十字。
     """
     global _hline_best_count
     x, y, w, h = roi
-
-    best_y = None
-    best_run = 0
-
     x_end = x + w
     y_end = y + h
+    max_samples = (w + SCAN_H_STEP - 1) // SCAN_H_STEP  # 整行采样点数
 
+    rows = []
+    best_run = 0
     for yy in range(y, y_end, SCAN_H_STEP):
         run = 0
+        run_start = -1
         row_best = 0
+        best_start = -1
+        best_end = -1
         for xx in range(x, x_end, SCAN_H_STEP):
             if layout == 0:
                 r = int(img[0, yy, xx])
@@ -629,21 +640,114 @@ def get_horizontal_line_from_gray(img, roi, layout):
             gray = (r + (g << 1) + b) >> 2
 
             if gray < BLACK_GRAY_THRESHOLD:
+                if run == 0:
+                    run_start = xx
                 run += 1
                 if run > row_best:
                     row_best = run
+                    best_start = run_start
+                    best_end = xx
             else:
                 run = 0
+                run_start = -1
 
         if row_best > best_run:
             best_run = row_best
-            best_y = yy
+        # ★硬约束：真正的十字横杠必须跨过当前主线。画面里其它横线不算。
+        crosses_line = True
+        if line_x is not None:
+            crosses_line = (best_start - SCAN_H_STEP * 2 <= line_x <=
+                            best_end + SCAN_H_STEP * 2)
+        # 整行全黑 = 无效帧；普通竖线只有 1~2 点；3 点以上才像横杠
+        if (row_best >= HLINE_MIN_RUN and row_best < max_samples and
+                crosses_line):
+            rows.append((yy, row_best))
 
     _hline_best_count = best_run
-    # 3 个连续采样点 = 24px@640 基准；普通竖线宽度通常 1~2 个采样点。
-    if best_run >= 3:
-        return best_y
-    return None
+
+    # 相邻行合并成一条横杠（横杠有厚度，会占 1~3 个扫描行）
+    bands = []
+    for yy, strength in rows:
+        if bands and yy - bands[-1]["y_last"] <= SCAN_H_STEP * 2:
+            band = bands[-1]
+            band["y_last"] = yy
+            band["y_sum"] += yy
+            band["n"] += 1
+            if strength > band["strength"]:
+                band["strength"] = strength
+                band["y"] = yy
+        else:
+            bands.append({"y": yy, "strength": strength, "y_last": yy,
+                          "y_sum": yy, "n": 1})
+
+    bands.sort(key=lambda b: b["strength"], reverse=True)
+    return bands[:HLINE_MAX_BANDS]
+
+
+def get_horizontal_line_from_gray(img, roi, layout):
+    """兼容旧调用：返回最强横杠的 y（没有则 None）。"""
+    bands = get_horizontal_bands(img, roi, layout)
+    return bands[0]["y"] if bands else None
+
+
+def update_hline_tracker(bands, now_ms, line_valid):
+    """多横线时间滤波：每条候选独立跟踪，只有稳定的一条才允许报十字。
+
+    返回 True 表示当前存在一条"持续足够久、位置不跳、且寻线有效"的横杠。
+    """
+    global _hline_tracks, _hline_selected
+    matched = [False] * len(_hline_tracks)
+
+    for band in bands:
+        best_i = -1
+        best_d = HLINE_MATCH_PX + 1
+        for i, track in enumerate(_hline_tracks):
+            d = abs(band["y"] - track["y"])
+            if d <= HLINE_MATCH_PX and d < best_d:
+                best_i = i
+                best_d = d
+        if best_i >= 0:
+            track = _hline_tracks[best_i]
+            matched[best_i] = True
+            track["y"] = int(0.7 * track["y"] + 0.3 * band["y"])
+            track["seen"] += 1
+            track["consecutive"] += 1
+            if line_valid:
+                track["valid"] += 1
+            track["strength"] = int(0.7 * track["strength"] + 0.3 * band["strength"])
+            track["jitter"] = 0.7 * track["jitter"] + 0.3 * best_d
+            track["last_ms"] = now_ms
+            track["miss"] = 0
+        else:
+            _hline_tracks.append({
+                "y": band["y"], "seen": 1, "consecutive": 1,
+                "valid": 1 if line_valid else 0,
+                "strength": band["strength"], "jitter": 0.0,
+                "start_ms": now_ms, "last_ms": now_ms, "miss": 0,
+            })
+
+    for i in range(len(_hline_tracks) - 1, -1, -1):
+        track = _hline_tracks[i]
+        if track["last_ms"] == now_ms:
+            continue                      # 本帧新建/更新，不算丢失
+        if not matched[i]:
+            track["miss"] += 1
+            track["consecutive"] = 0
+        if track["miss"] >= CROSS_REARM_FRAMES or now_ms - track["last_ms"] > 500:
+            _hline_tracks.pop(i)
+
+    best = None
+    for track in _hline_tracks:
+        if (track["consecutive"] >= HLINE_MIN_FRAMES and
+                now_ms - track["start_ms"] >= CROSS_HOLD_MS and
+                track["valid"] >= HLINE_MIN_FRAMES - 1 and
+                track["jitter"] <= HLINE_JITTER_MAX and
+                track["strength"] >= HLINE_MIN_RUN and
+                now_ms - track["last_ms"] <= 100):
+            if best is None or track["strength"] > best["strength"]:
+                best = track
+    _hline_selected = best
+    return best is not None
 
 
 # =====================================================
@@ -762,7 +866,8 @@ def get_line_state(img, cam_w, cam_h, layout):
             else:
                 line_x = _last_line_x   # 未确认，沿用旧位置
 
-    horizontal_line_y = get_horizontal_line_from_gray(img, horizontal_roi, layout)
+    hline_bands = get_horizontal_bands(img, horizontal_roi, layout, line_x)
+    horizontal_line_y = hline_bands[0]["y"] if hline_bands else None
 
     place = 1 if line_x is None else 0
     error = None if line_x is None else int((line_x - CALIB_CENTER_BASE * sx) / sx)
@@ -773,6 +878,8 @@ def get_line_state(img, cam_w, cam_h, layout):
         "place": place,
         "horizontal_line_y": horizontal_line_y,
         "hline_best": _hline_best_count,
+        "hline_bands": hline_bands,
+        "hline_count": len(hline_bands),
         "line_roi": line_roi,
         "horizontal_roi": horizontal_roi,
         "sx": sx,
@@ -1008,6 +1115,7 @@ def run_refcar(pl, uart, proto):
         cross_rearm = 0          # 横线消失计数
         cross_armed = True       # 同一十字只报一次
         cross_event_until = 0    # flags.bit0 保持截止时刻
+        cross_track = None       # 当前正在计时的横线跟踪对象（换线即重新计时）
 
         # 输出暂停（0x20 CTRL）
         paused = False
@@ -1053,6 +1161,7 @@ def run_refcar(pl, uart, proto):
                             cross_armed = True
                             cross_start_ms = 0
                             cross_rearm = 0
+                            cross_track = None
                             print(">>> $RUN 开始寻线 session=%d (已报十字 %d)" % (SESSION, cross_count))
                         elif ln == "$STOP":
                             # V3: STOP 暂停输出；同会话恢复后色环 ID 继续递增，不清理会话
@@ -1125,7 +1234,12 @@ def run_refcar(pl, uart, proto):
             # -----------------------------
             update_threshold(img, layout)
             line_state = get_line_state(img, cam_w, cam_h, layout)
-            has_horizontal_line = line_state["horizontal_line_y"] is not None
+            now_ms = time.ticks_ms()
+            # ★十字判据：只在寻线有效时采信，且多横线分别做时间/位置滤波
+            line_valid = (line_state["line_x"] is not None and
+                          line_state["place"] == 0)
+            has_horizontal_line = update_hline_tracker(
+                line_state["hline_bands"], now_ms, line_valid)
 
             place = line_state["place"]
 
@@ -1186,8 +1300,6 @@ def run_refcar(pl, uart, proto):
                         send_error = 0
                         line_state["error"] = 0
 
-            now_ms = time.ticks_ms()
-
             # -----------------------------
             # 2.5 V3 路线色环检测（降采样 RGB + 稳定/去重状态机）
             #     检出色环不影响循线：error_px 照常发，是否停车由 F407 决定。
@@ -1204,29 +1316,33 @@ def run_refcar(pl, uart, proto):
                 #   不报 $CROSS，flags.bit0 也不置位。管它有没有横杠都照常跑。
                 cross_start_ms = 0
                 cross_event_until = 0
+                cross_track = None
             elif has_horizontal_line:
                 cross_rearm = 0
-                if cross_armed:
-                    if cross_start_ms == 0:
-                        cross_start_ms = now_ms
-                    # ★连续保持 0.2 秒才认定十字（用户要求，防瞬时噪点）
-                    if time.ticks_diff(now_ms, cross_start_ms) >= CROSS_HOLD_MS:
-                        cross_armed = False
-                        cross_count += 1
-                        cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
-                        print(">>> 十字事件 #%d 确认(保持≥%dms)，回报主控后继续循线"
-                              % (cross_count, CROSS_HOLD_MS))
-                        # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
-                        try:
-                            uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
-                            uart.write(proto.error(0, 0x01))  # 十字当下直行，flags.bit0=1
-                        except Exception:
-                            pass
-                        # ★不自停：继续采图发 STEER。主控收到 $CROSS 后会独占底盘
-                        #   执行"停车→等1s→直行500mm"，期间忽略这里发的 STEER。
-                        #   （不能 self-stop，否则画面冻结在十字后第一帧）
+                # ★换了一条横线就重新计时，避免三条横线之间跳变累计成一次事件
+                selected = _hline_selected
+                if selected is not cross_track:
+                    cross_track = selected
+                    cross_start_ms = now_ms
+                if cross_armed and cross_start_ms and \
+                        time.ticks_diff(now_ms, cross_start_ms) >= CROSS_HOLD_MS:
+                    cross_armed = False
+                    cross_count += 1
+                    cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
+                    print(">>> 十字事件 #%d 确认 y=%d run=%d seen=%d jitter=%.1f"
+                          % (cross_count, selected["y"], selected["strength"],
+                             selected["seen"], selected["jitter"]))
+                    # ★回报主控：$CROSS,<n> 文本帧 + 立即强制发一帧带 bit0 的 STEER
+                    try:
+                        uart.write(proto.cross_text(1))  # 固定发1：主控只关心"有十字"，避免计数超9变两位数
+                        uart.write(proto.error(0, 0x01))  # 十字当下直行，flags.bit0=1
+                    except Exception:
+                        pass
+                    # ★不自停：继续采图发 STEER。主控收到 $CROSS 后会独占底盘
+                    #   执行停车流程，期间忽略这里发的 STEER。
             else:
                 cross_start_ms = 0
+                cross_track = None
                 if not cross_armed:
                     cross_rearm += 1
                     if cross_rearm >= CROSS_REARM_FRAMES:
@@ -1259,7 +1375,9 @@ def run_refcar(pl, uart, proto):
                       raw_error, send_error, latest_error_px, place,
                       latest_flags, BLACK_GRAY_THRESHOLD,
                       fit_mode_active, lost_count, cross_event,
-                      current_fit_error, line_state["hline_best"])
+                      current_fit_error, line_state["hline_best"],
+                      line_state["hline_count"],
+                      _hline_selected["seen"] if _hline_selected else 0)
 
             # -----------------------------
             # 5. 绘制显示
