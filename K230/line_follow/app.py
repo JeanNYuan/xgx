@@ -168,10 +168,10 @@ LINE_REACQUIRE_FRAMES = 3   # N
 LINE_COAST_MAX_FRAMES = 6   # NNone
 # 3  center_x ()
 #    ROI 
-LINE_STRAIGHT_MAX_DRIFT_PX = 20
+LINE_STRAIGHT_MAX_DRIFT_PX = 40
 # A straight needs BOTH a near-vertical line AND small error. Mid-arc the car
 # can be tangent (line looks vertical) but error is large -> refused as straight.
-STRAIGHT_MAX_ERR_PX = 60
+STRAIGHT_MAX_ERR_PX = 120
 # The straightness scan runs on a tall ROI: far rows have a thin line, so
 # require only 2 samples (10px) to count a row as having the line.
 STRAIGHT_MIN_LINE_POINTS = 2
@@ -697,13 +697,10 @@ def get_line_centers_per_row(img, roi, layout):
 
 
 def is_line_near_vertical(centers):
-    """Straight requires: the line is visible across MOST of the tall span
-    (a real straight spans the whole frame; on a curve the line exits the
-    side so upper rows are None), AND horizontal drift is small."""
-    total = len(centers)
+    """Straight: horizontal drift across the tall span is small. Relaxed:
+    only require >=3 of 6 rows (line may fade far away, PC/lighting)."""
     valid = [c for c in centers if c is not None]
-    # need line present in >= 5 of 6 rows; curves drop upper rows -> refused
-    if len(valid) < 5 or total < 6:
+    if len(valid) < 3:
         return False
     return max(valid) - min(valid) <= LINE_STRAIGHT_MAX_DRIFT_PX
 
