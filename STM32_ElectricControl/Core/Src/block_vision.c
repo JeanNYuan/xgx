@@ -15,7 +15,7 @@ static char line[96];static unsigned size;
 static uint32_t errors_seen,processed,last_gantry_ms,last_phase_tx;
 static uint32_t session_id;
 static uint8_t expected_phase,target,aligned_count,aligned_color;
-static bool enabled,actuate=true,simulated,grab_latched,axis_stopped,phase_seen,middle_approach;
+static bool enabled,actuate=true,simulated,grab_latched,axis_stopped,phase_seen,middle_approach,middle_align,middle_done;
 static void Arm(void){if(vision_uart&&vision_uart->RxState==HAL_UART_STATE_READY)(void)HAL_UART_Receive_IT(vision_uart,&rx_byte,1);}
 static bool Color(int c){return c=='R'||c=='G'||c=='B';}
 static bool Sample(unsigned phase,int color,int dx,int dy,int deg,int aligned,int state)
@@ -47,7 +47,7 @@ void BlockVision_RxCplt(UART_HandleTypeDef *uart)
 void BlockVision_UartError(UART_HandleTypeDef *uart){if(uart==vision_uart)++block_vision.rx_errors;}
 static void Configure(bool on,uint8_t phase,uint8_t color,bool move,bool injected)
 {
- enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;
+ enabled=on;expected_phase=phase;target=color;actuate=move;simulated=injected;grab_latched=false;axis_stopped=false;aligned_count=0;aligned_color=0;phase_seen=false;middle_approach=false;middle_align=false;middle_done=false;
  processed=block_vision.frames;size=0;tail=head;errors_seen=block_vision.rx_errors;block_vision.aligned=0;block_vision.phase=1;block_vision.vision_phase=phase;block_vision.color='?';last_phase_tx=HAL_GetTick()-500U;Chassis_Stop();
  if(!on&&vision_uart&&!injected)(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)"$STOP\n",6,5);
 }
@@ -63,6 +63,7 @@ void BlockVision_EnableMiddleWatch(uint32_t session)
     middle_approach = true;
 }
 bool BlockVision_IsEnabled(void){return enabled;}
+uint8_t BlockVision_MiddleStage(void){return middle_done?2U:(middle_align?1U:0U);}
 bool BlockVision_Inject(uint8_t phase,uint8_t color,int16_t dx,int16_t dy,int16_t deg,uint8_t aligned,uint8_t state){return enabled&&simulated&&Sample(phase,color,dx,dy,deg,aligned,state);}
 void BlockVision_Update(void)
 {
@@ -81,16 +82,21 @@ void BlockVision_Update(void)
   if(aligned_color!=block_vision.color){aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;aligned_color=block_vision.color;}
   if(centered){if(aligned_count<255)++aligned_count;}
   else{aligned_count=0;grab_latched=false;axis_stopped=false;block_vision.phase=1;}
-  if(aligned_count>=(expected_phase>=4?4U:3U)&&!grab_latched){grab_latched=true;++block_vision.grab_events;block_vision.phase=2;}
+  if(aligned_count>=(expected_phase>=4?4U:3U)&&!grab_latched){grab_latched=true;++block_vision.grab_events;block_vision.phase=2;if(middle_align)middle_done=true;}
  }
- /* 第二块对准：直接停车。K230 已经做了 3 帧对准确认，这里不再等 F407 计数，
-    避免多等几百毫秒导致车已经走过头；中间模式本来也不跑巡线/横向/龙门架闭环。 */
- if(middle_approach&&(grab_latched||(phase_seen&&block_vision.state==2U&&Color(block_vision.color)))){
+ /* 第二块进入中心带(state=2)：先停车，然后切到“自动对准”阶段，
+    复用任务系统原有的 dx->底盘前后、dy->6号龙门架闭环把物块精确到抓取位。
+    K230 已做中心带确认，这里停车不等 F407 计数，避免走过头。 */
+ if(middle_approach&&(phase_seen&&block_vision.state==2U&&Color(block_vision.color))){
   robot_can.vision_enabled=0U;
   Chassis_Stop();
-  block_vision.phase=2U;
+  block_vision.phase=1U;        /* 1=对位中：停车后开始自动对准 */
   middle_approach=false;
-  enabled=false;
+  middle_align=true;
+  actuate=true;                 /* 打开底部的横向/龙门架对准闭环 */
+  /* 对准相关状态归零，从当前帧重新开始计数 */
+  aligned_count=0;aligned_color=0;grab_latched=false;axis_stopped=false;
+  processed=block_vision.frames;   /* 本帧只用于停车，下一帧起进入闭环 */
   return;
  }
  if(!valid||grab_latched){if(actuate){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);}return;}

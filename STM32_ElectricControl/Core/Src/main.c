@@ -105,6 +105,7 @@ static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
 
 #if defined(ZDT42_VISION_TARGET)
 /* 0x23 联调遥测 payload+156：bit0 物块就绪 bit1 已起步 bit2 巡线有帧，
+   bit3~4 中间块阶段(0接近/1对准中/2已停稳)，
    byte1 巡线帧数低8位，byte2 物块帧数低8位，byte3 RUN 发送数低8位。 */
 volatile uint32_t middle_watch_debug;
 #endif
@@ -283,6 +284,7 @@ int main(void)
         (middle_block_ready ? 1U : 0U) |
         (middle_started ? 2U : 0U) |
         (line_follow.received_frames >= 3U ? 4U : 0U) |
+        ((BlockVision_MiddleStage() & 3U) << 3) |
         ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
         ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
         ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);

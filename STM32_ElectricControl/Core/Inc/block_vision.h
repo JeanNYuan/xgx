@@ -41,8 +41,11 @@ void BlockVision_Init(UART_HandleTypeDef *uart);
 void BlockVision_BeginPhase(uint8_t phase, uint8_t target_color, bool actuate, bool simulated);
 void BlockVision_SetSession(uint32_t session);
 /* 上电“第二块/中间块”接近模式：底盘由 main.c 低速直行，不跑巡线；
-   物块串口只盯第二块，对准后直接停车；不接管横向/龙门架运动。 */
+   物块串口只盯第二块；进中心带后停车，再复用 dx->底盘 / dy->龙门架闭环
+   自动对准，对准完成停稳。 */
 void BlockVision_EnableMiddleWatch(uint32_t session);
+/* 中间块模式阶段：0=接近直行 1=停车后自动对准中 2=已对准停稳 */
+uint8_t BlockVision_MiddleStage(void);
 bool BlockVision_Inject(uint8_t phase, uint8_t color, int16_t dx, int16_t dy, int16_t deg, uint8_t aligned, uint8_t state);
 /* 在 HAL_UART_RxCpltCallback 里分发物块串口字节 */
 void BlockVision_RxCplt(UART_HandleTypeDef *uart);
