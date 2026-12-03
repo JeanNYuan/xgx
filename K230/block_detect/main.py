@@ -563,6 +563,8 @@ def main():
                     on_target = (abs(deg_x100) <= 300 and abs(dx) <= 6 and abs(dy) <= 8)
             else:
                 # ---- 放料：按 TARGET 颜色找环（颜色即放料点身份）----
+                # 兼容：环若画得细/断续导致 find_rings 找不到，就回退找同色实心块，
+                # 红色物块 == 红色圆环，位置一样当放置点上报。
                 if TARGET in "RGB":
                     rings = find_rings(img, TARGET)
                     if rings:
@@ -573,6 +575,17 @@ def main():
                         deg = math.degrees(math.atan(dx / F_PX))
                         deg_x100 = int(deg * 100)
                         on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
+                    else:
+                        # fallback: solid block of TARGET color is also a valid ring center
+                        blk = find_color(img, TARGET)
+                        if blk is not None:
+                            rx, ry = blk[0], blk[1]
+                            color = TARGET
+                            dx = int(rx - GRAB_X)
+                            dy = int(ry - GRAB_Y)
+                            deg = math.degrees(math.atan(dx / F_PX))
+                            deg_x100 = int(deg * 100)
+                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 6 and abs(dy) <= 8)
 
             # ★ 6号龙门架电机转向与 dy 约定相反：上报前统一取反（对准判定已在取反前按原始量算）
             dy = -dy

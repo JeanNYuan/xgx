@@ -24,7 +24,11 @@ static bool Color(int c){return c=='R'||c=='G'||c=='B';}
 static bool Sample(unsigned phase,int color,int dx,int dy,int deg,int aligned,int state)
 {
  if(phase>6U||(!Color(color)&&color!='?')||dx<-2000||dx>2000||dy<-2000||dy>2000||deg<-18000||deg>18000||aligned<0||aligned>1||!(state==0||state==1||state==2||state==8||state==9))return false;
- if(expected_phase&&phase!=expected_phase)return false;
+ /* ring_watch: accept phase=1 red block as a red ring too (compat when K230
+    has not switched to ring mode yet, or reports pickup phase by habit). */
+ if(expected_phase&&phase!=expected_phase){
+  if(!(ring_watch&&expected_phase==4U&&phase==1U&&Color(color)&&color=='R'))return false;
+ }
  block_vision.vision_phase=(uint8_t)phase;block_vision.color=(uint8_t)color;block_vision.dx=(int16_t)dx;block_vision.dy=(int16_t)dy;block_vision.deg_x100=(int16_t)deg;
  block_vision.aligned=(uint8_t)aligned;block_vision.state=(uint8_t)state;block_vision.last_frame_ms=HAL_GetTick();++block_vision.frames;phase_seen=true;return true;
 }
