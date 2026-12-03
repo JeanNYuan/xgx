@@ -133,14 +133,26 @@ static void Hold(LineFollowState state)
     }
 }
 
-/* 十字事件：只计数、不停底盘。
-   ★2026-12-03 10:50 回退 OnCross 的 LineFollow_Pause()：今早能正常巡线的版本
-   (6c0e1e6) 就是"十字只计数"。b474c46 改成 armed 时 Pause 后，
-   Pause 会发 $STOP 让 K230 running=False 停止采图发帧，巡线直接停摆。
-   十字仍由 K230 上报/计数/上位机可见，但绝不让底盘和视觉停。 */
+/* 十字事件：确认即停车。
+   ★只停底盘、不调 LineFollow_Pause()：Pause 会发 $STOP 让 K230 running=False
+   停止采图发帧，视觉断流。这里直接 Chassis_Stop 清速度 + armed=false 停用转向，
+   视觉照常跑（后续若需继续巡线，重新 LineFollow_Start 即可）。 */
 static void OnCross(void)
 {
     ++line_follow.cross_count;
+    if (!armed)
+    {
+        return;   /* 握手阶段不误停 */
+    }
+    armed = false;
+    run_sent = false;
+    ResetSteering();
+    Chassis_Stop();
+    line_follow.steer = 0;
+    line_follow.target_vx_mm_s = 0.0f;
+    line_follow.target_vy_mm_s = 0.0f;
+    line_follow.target_omega_rad_s = 0.0f;
+    line_follow.state = LINE_FOLLOW_CROSS;
 }
 
 static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)

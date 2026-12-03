@@ -113,7 +113,7 @@ CROSS_ARM_DELAY_MS   = 2000
 # ★十字横线滤波参数：多候选分别跟踪，避免三条横线时位置跳变误触发
 HLINE_MIN_RUN        = 3      # 连续黑采样点门限（8px/点，640 基准下 24px）
 HLINE_MATCH_PX       = 24     # 同一条横线的 y 容差（实际像素）
-HLINE_MIN_FRAMES     = 5      # 同一条横线连续可见帧数
+HLINE_MIN_FRAMES     = 3      # 同一条横线连续可见帧数（3 帧@25fps≈120ms，够快够稳）
 HLINE_JITTER_MAX     = 12     # 同一条横线位置抖动 EMA 上限
 HLINE_MAX_BANDS      = 3      # 画面里最多跟踪 3 条横线
 
@@ -743,8 +743,6 @@ def update_hline_tracker(bands, now_ms, line_valid):
     best = None
     for track in _hline_tracks:
         if (track["consecutive"] >= HLINE_MIN_FRAMES and
-                now_ms - track["start_ms"] >= CROSS_HOLD_MS and
-                track["valid"] >= HLINE_MIN_FRAMES - 1 and
                 track["jitter"] <= HLINE_JITTER_MAX and
                 track["strength"] >= HLINE_MIN_RUN and
                 now_ms - track["last_ms"] <= 100):
@@ -1355,8 +1353,9 @@ def run_refcar(pl, uart, proto):
                 if selected is not cross_track:
                     cross_track = selected
                     cross_start_ms = now_ms
-                if cross_armed and cross_start_ms and \
-                        time.ticks_diff(now_ms, cross_start_ms) >= CROSS_HOLD_MS:
+                # ★跟踪器已做"连续3帧+抖动滤波"确认，这里不再额外叠加 200ms 延时，
+                #   否则 360mm/s 下会慢半拍冲过十字。确认即触发。
+                if cross_armed and cross_track is not None:
                     cross_armed = False
                     cross_count += 1
                     cross_event_until = now_ms + CROSS_EVENT_HOLD_MS
