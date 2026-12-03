@@ -58,7 +58,12 @@ def detect_blocks(img):
     return detections
 
 def detect_rings(img,color):
-    """Only hollow, ring-shaped detections. A solid red block is not a ring."""
+    """Prefer hollow rings; preserve the proven moving-ring color fallback.
+
+    Dashed rings seen while driving may be cropped or blurred into arcs and
+    fail the radius/aspect/core gates. The ring phase already selects the
+    target color; its tracker owns the pickup-departure grace period.
+    """
     detections=[]
     if color not in ("R","G","B"):return detections
     blobs=img.find_blobs(C.LAB_TH[color],area_threshold=C.RING_AREA_MIN,
@@ -73,6 +78,10 @@ def detect_rings(img,color):
                             roi=(max(cx-8,0),max(cy-8,0),16,16),merge=True)
         if not core:
             detections.append((color,cx,cy,blob.rect()))
+    if not detections and blobs:
+        # Same fallback as the original stage_ring/find_color_loose path.
+        best=max(blobs,key=lambda blob:blob.pixels())
+        detections.append((color,best.cx(),best.cy(),best.rect()))
     return detections
 
 def draw_sample(img,detections,sample,session):
