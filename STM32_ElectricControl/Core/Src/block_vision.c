@@ -71,6 +71,9 @@ void BlockVision_Update(void)
  uint8_t end=head;while(tail!=end){uint8_t b=ring[tail];tail=(uint8_t)(tail+1U);if(b=='\n'||b=='\r'){if(size){line[size]=0;ParseLine();size=0;}}else if(size+1U<sizeof(line))line[size++]=(char)b;else{size=0;++block_vision.bad_frames;}}
  /* 中间块模式和巡线并行：vision_enabled 为 1 时也要继续解析物块串口。 */
  if(!enabled||(robot_can.vision_enabled&&!middle_approach))return;
+ /* 中间块已对准停稳：冻结底盘与龙门架，等 main.c 停满 5 秒后恢复巡线。
+    不冻结的话，物块漂移会把 centered/grab_latched 清零、闭环又把车带动。 */
+ if(middle_done){Chassis_Stop();if(!axis_stopped)axis_stopped=Zdt42_Request(ZDT42_STOP,6,0,0,0);return;}
  uint32_t now=HAL_GetTick();
  /* 第二块模式绝不能发 $PHASE，否则 K230 会退出 AUTO_RUN 轨迹跟踪。 */
  if(!middle_approach&&expected_phase&&!simulated&&!phase_seen&&now-last_phase_tx>=500U){char command[40];int n=snprintf(command,sizeof(command),"$PHASE,%lu,%u,%c\n",(unsigned long)session_id,expected_phase,target);(void)HAL_UART_Transmit(vision_uart,(const uint8_t*)command,(uint16_t)n,5);last_phase_tx=now;}

@@ -100,8 +100,8 @@ ERROR_PX_MAX = 320       # 画面半宽，误差归一化基准（error_px/320 �
 ERROR_SMOOTH_NUM = 100   # 100% = 不滤波，直发原始感知量
 ERROR_SMOOTH_DEN = 100
 
-# ---- 十字事件参数（★当前阶段：完全忽略十字）----
-IGNORE_CROSS         = True   # ★完全忽略十字：不检测、不报 $CROSS、不做任何操作，照常循线
+# ---- 十字事件参数（★恢复：遇十字上报，由 F407 停车）----
+IGNORE_CROSS         = False  # False=检测十字并报 $CROSS + flags.bit0，F407 收到后停车；True=完全忽略照常循线
 CROSS_HOLD_MS        = 200
 CROSS_REARM_FRAMES   = 5
 CROSS_EVENT_HOLD_MS  = 300

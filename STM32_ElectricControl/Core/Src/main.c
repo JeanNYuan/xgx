@@ -97,9 +97,12 @@ void SystemClock_Config(void);
 #define MIDDLE_BOOT_WAIT_MS      5000U
 #define MIDDLE_RUN_RETRY_MS       500U
 #define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板有效 $P 帧 = 摄像头已跑起来 */
+#define MIDDLE_AFTER_ALIGN_MS     5000U /* 对准停稳后保持 5 秒，再恢复巡线 */
 static bool middle_started;
 static bool middle_block_ready;
 static uint32_t middle_last_run_ms;
+static uint32_t middle_align_done_ms; /* 对准完成时刻，0=未完成；5秒后恢复巡线 */
+static bool middle_line_resumed;      /* 已恢复巡线，进入正常巡线阶段 */
 static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
 #endif
 
@@ -250,21 +253,28 @@ int main(void)
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
 #if MIDDLE_BLOCK_BOOT_APPROACH
-    /* 上电第二块接近模式：
+    /* 上电第二块接近 → 对准 → 恢复巡线 全流程：
        1) 先静止 5 秒等 K230 开机；
-       2) 5 秒后每 500ms 主动发 $RUN 唤醒巡线 K230（它是被动的，不发就不会有帧），
-          但绝不用“是否收到巡线帧”当启动条件；
+       2) 5 秒后每 500ms 发 $RUN 唤醒巡线 K230（被动设备），但不用它的帧当放行条件；
        3) 物块板收到有效 $P 就放行 120mm/s 直行；
-       4) 巡线 K230 保持运行（不发 $STOP），它的 STEER 帧只解析计数、不接管底盘。 */
+       4) 第二块进中心带 → 停车 → 复用物块闭环自动对准；
+       5) 对准停稳后保持 5 秒（供后续云台/夹爪操作预留），
+          随后关物块视觉、恢复 360mm/s 正常巡线；
+       6) 巡线中遇到十字 → OnCross() 停车。 */
     uint32_t now = HAL_GetTick();
-    if (now >= MIDDLE_BOOT_WAIT_MS)
+    if (middle_line_resumed)
+    {
+        /* 正常巡线：armed=true，LineFollow_Update 接管底盘，遇十字由 OnCross 停。 */
+        LineFollow_Update();
+    }
+    else if (now >= MIDDLE_BOOT_WAIT_MS)
     {
         if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
         {
             middle_last_run_ms = now;
-            LineFollow_SendRun();
+            LineFollow_SendRun();   /* 保持巡线板运行，恢复时可直接接管 */
         }
-        /* armed=false：只解析/计数，绝不接管底盘，也不需要巡线有帧才放行。 */
+        /* armed=false：只解析/计数，不接管底盘。 */
         LineFollow_Update();
         if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
         {
@@ -275,6 +285,20 @@ int main(void)
             (void)Chassis_SetVelocity(&middle_velocity);
             middle_started = true;
         }
+        /* 对准停稳：记录时刻；BlockVision 内部已冻结底盘与龙门架。 */
+        if (!middle_align_done_ms && BlockVision_MiddleStage() == 2U)
+        {
+            middle_align_done_ms = now;
+            Chassis_Stop();
+        }
+        /* 停满 5 秒：关物块视觉避免与巡线抢底盘，再恢复巡线。 */
+        if (middle_align_done_ms && (now - middle_align_done_ms) >= MIDDLE_AFTER_ALIGN_MS)
+        {
+            BlockVision_SetEnabled(false);
+            LineFollow_Start();
+            robot_can.vision_enabled = 1U;
+            middle_line_resumed = true;
+        }
     }
     else
     {
@@ -284,7 +308,7 @@ int main(void)
         (middle_block_ready ? 1U : 0U) |
         (middle_started ? 2U : 0U) |
         (line_follow.received_frames >= 3U ? 4U : 0U) |
-        ((BlockVision_MiddleStage() & 3U) << 3) |
+        ((middle_line_resumed ? 3U : (BlockVision_MiddleStage() & 3U)) << 3) |
         ((line_follow.received_frames < 255U ? line_follow.received_frames : 255U) << 8) |
         ((block_vision.frames < 255U ? block_vision.frames : 255U) << 16) |
         ((line_follow.run_tx_frames < 255U ? line_follow.run_tx_frames : 255U) << 24);

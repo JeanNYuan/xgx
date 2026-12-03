@@ -94,7 +94,7 @@ function render(){
   text("lineLink","循迹视觉："+([1,5].includes(status.state)?status.lineAge<500?"输入更新中":"等待/断流":"未接管底盘"));
   text("blockLink","夹爪视觉："+(status.state===3?blockLive?"阶段"+status.blockPhase+" · "+char(status.blockColor):"等待当前阶段帧":"待命"));text("duplicates","重复/旧色环已忽略："+status.duplicates);
   if(status.middle!==undefined){const m=status.middle>>>0;const bf=m&255,started=!!(m&2),lf=(m>>>8)&255,rf=(m>>>24)&255,stage=(m>>>3)&3;
-   const stageTxt=["接近直行","自动对准中","已对准停稳"][stage]||"接近直行";
+   const stageTxt=["接近直行","自动对准中","已对准停稳","巡线中(遇十字停)"][stage]||"接近直行";
    text("lineLink","循迹视觉："+([1,5].includes(status.state)?status.lineAge<500?"输入更新中":"等待/断流":"未接管底盘")+" · 帧"+lf+(m&4?" 已握上":" 无帧")+" RUN"+rf);
    text("blockLink","夹爪视觉："+(status.state===3?blockLive?"阶段"+status.blockPhase+" · "+char(status.blockColor):"待命")+" · 帧"+bf+(started?" 已放行直行":" 等待放行")+" · 第二块:"+stageTxt);}
  }

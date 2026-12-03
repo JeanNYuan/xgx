@@ -133,11 +133,15 @@ static void Hold(LineFollowState state)
     }
 }
 
-/* 十字事件：完全忽略，只计数，不做任何操作。
-   K230 已设 IGNORE_CROSS=True 不发 $CROSS；这里即使收到残留帧也只计数。 */
+/* 十字事件：正常巡线接管时遇十字停车；握手阶段(armed=false)只计数忽略。
+   停车后由后续云台/夹爪流程决定下一步；这里不自动恢复巡线。 */
 static void OnCross(void)
 {
     ++line_follow.cross_count;
+    if (armed)
+    {
+        LineFollow_Pause();   /* 停底盘 + 发 $STOP 让 K230 也暂停 */
+    }
 }
 
 static uint8_t FrameCrc(const uint8_t *bytes, uint8_t size)
