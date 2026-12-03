@@ -31,19 +31,16 @@ typedef struct
     uint32_t speed, duration;
 } Step;
 
-/* JSON group 2 -> group 3, with the corrected release pulse. Preserve the
- * already aligned gimbal/extension pose until the block has been lifted. */
+static const Step boot_steps[] = {
+    {GRIP, GRIPPER_OPEN_US, 0, 20},
+    {GIMBAL, PICKUP_BOOT_GIMBAL_RAD, 5, 0},
+};
+/* Confirmed pickup steps only. The tray descent height is not calibrated:
+ * finish by holding the block, never release or resume line following here. */
 static const Step store_steps[] = {
-    {GRIP, GRIPPER_OPEN_US, 0, 20},
-    {HEIGHT, PICKUP_DOWN_PULSES, 1500, 0},
-    {TURNTABLE, 100, 0, 500},
-    {GRIP, GRIPPER_CLOSE_US, 0, 20},
-    {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
-    {GIMBAL, -1.5f, 5, 0},
-    {EXTENSION, 1300, 350, 0},
-    {GRIP, GRIPPER_OPEN_US, 0, 20},
-    {HEIGHT, 0, 1500, 0},
-    {TURNTABLE, 220, 0, 400},
+    {HEIGHT, PICKUP_DOWN_PULSES, 1500, 0},  {TURNTABLE, 100, 0, 500},
+    {GRIP, GRIPPER_CLOSE_US, 0, 20},        {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
+    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, 5, 0}, {EXTENSION, PICKUP_TRAY_EXTENSION_PULSES, 350, 0},
 };
 /* Return the same tray slot to 100 degrees. Retrieve at the height at which
  * it was stored, then restore the measured ring pose before lowering. Never
@@ -51,8 +48,8 @@ static const Step store_steps[] = {
 static const Step place_steps[] = {
     {HEIGHT, 0, 1500, 0},
     {TURNTABLE, 100, 0, 500},
-    {GIMBAL, -1.5f, 5, 0},
-    {EXTENSION, 1300, 350, 0},
+    {GIMBAL, PICKUP_TRAY_GIMBAL_RAD, 5, 0},
+    {EXTENSION, PICKUP_TRAY_EXTENSION_PULSES, 350, 0},
     {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
     {GRIP, GRIPPER_CLOSE_US, 0, 20},
     {HEIGHT, 0, 1500, 0},
@@ -68,11 +65,15 @@ static bool prepared, stable, waiting;
 
 static bool Active(void)
 {
-    return pickup_cycle.state == PICKUP_STORE || pickup_cycle.state == PICKUP_PLACE;
+    return pickup_cycle.state == PICKUP_STORE || pickup_cycle.state == PICKUP_PLACE ||
+           pickup_cycle.state == PICKUP_BOOT;
 }
 static const Step *Current(void)
 {
-    return &(pickup_cycle.state == PICKUP_STORE ? store_steps : place_steps)[pickup_cycle.step];
+    const Step *steps = pickup_cycle.state == PICKUP_BOOT    ? boot_steps
+                        : pickup_cycle.state == PICKUP_STORE ? store_steps
+                                                             : place_steps;
+    return &steps[pickup_cycle.step];
 }
 static bool AxisFresh(unsigned id)
 {
@@ -95,6 +96,8 @@ static bool ServoFresh(void)
 }
 static bool Ready(void)
 {
+    if (pickup_cycle.state == PICKUP_BOOT)
+        return DmFresh() && dm4310.state == 1U && Gripper_IsReady();
     return AxisFresh(5) && AxisFresh(6) && DmFresh() && ServoFresh() && Gripper_IsReady() &&
            (zdt42_status[4].motor_flags & 13U) == 1U && (zdt42_status[5].motor_flags & 13U) == 1U &&
            dm4310.state == 1U && hiwonder_servo[0].loaded == 1U && hiwonder_servo[0].mode == 0U;
@@ -119,7 +122,7 @@ static void Fault(uint32_t reason)
 }
 void PickupCycle_Cancel(void)
 {
-    if (Active())
+    if (Active() || pickup_cycle.state == PICKUP_WAIT_TRAY_HEIGHT)
         Stop();
     /* Leave fault/step/inventory visible for diagnosis until the next start. */
     if (pickup_cycle.state != PICKUP_FAULT)
@@ -131,13 +134,18 @@ static bool Start(uint32_t state)
     if (Active() || robot_can.disable_latched)
         return false;
     pickup_cycle.state = state;
-    pickup_cycle.count = state == PICKUP_STORE ? sizeof(store_steps) / sizeof(Step)
-                                               : sizeof(place_steps) / sizeof(Step);
+    pickup_cycle.count = state == PICKUP_BOOT    ? sizeof(boot_steps) / sizeof(Step)
+                         : state == PICKUP_STORE ? sizeof(store_steps) / sizeof(Step)
+                                                 : sizeof(place_steps) / sizeof(Step);
     pickup_cycle.step = pickup_cycle.issued = pickup_cycle.fault = pickup_cycle.wait_ms = 0;
     prepared = stable = waiting = false;
     entered_ms = HAL_GetTick();
     enable_ms = entered_ms - 500U;
     return true;
+}
+bool PickupCycle_StartBootPose(void)
+{
+    return Start(PICKUP_BOOT);
 }
 bool PickupCycle_StartStore(void)
 {
@@ -269,12 +277,12 @@ void PickupCycle_Update(void)
             if (now - enable_ms >= 500U)
             {
                 enable_ms = now;
-                for (unsigned id = 5; id <= 6; ++id)
+                for (unsigned id = 5; pickup_cycle.state != PICKUP_BOOT && id <= 6; ++id)
                     if (AxisFresh(id) && !(zdt42_status[id - 1U].motor_flags & 1U))
                         (void)Zdt42_Request(ZDT42_ENABLE, id, 0, 0, 0);
                 if (DmFresh() && dm4310.state == 0U)
                     (void)Dm4310_Enable();
-                if (ServoFresh())
+                if (pickup_cycle.state != PICKUP_BOOT && ServoFresh())
                 {
                     if (hiwonder_servo[0].mode != 0U)
                         (void)HiwonderServo_Request(HIWONDER_POSITION_MODE, 7, 0, 0);
@@ -303,8 +311,17 @@ void PickupCycle_Update(void)
         stable = false;
         if (++pickup_cycle.step == pickup_cycle.count)
         {
-            pickup_cycle.inventory = pickup_cycle.state == PICKUP_STORE ? 1U : 0U;
-            pickup_cycle.state = PICKUP_DONE;
+            if (pickup_cycle.state == PICKUP_STORE)
+            {
+                pickup_cycle.state = PICKUP_WAIT_TRAY_HEIGHT;
+                pickup_cycle.inventory = 2U; /* Held by the gripper, NOT stored. */
+                --pickup_cycle.step;         /* Display the final completed step, not count+1. */
+            }
+            else
+            {
+                pickup_cycle.inventory = 0U;
+                pickup_cycle.state = PICKUP_DONE;
+            }
             return;
         }
         entered_ms = now;
@@ -329,6 +346,10 @@ void PickupCycle_Update(void)
     }
 }
 #else
+bool PickupCycle_StartBootPose(void)
+{
+    return false;
+}
 bool PickupCycle_StartStore(void)
 {
     return false;

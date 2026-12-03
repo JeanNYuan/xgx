@@ -9,7 +9,9 @@ enum
     PICKUP_STORE,
     PICKUP_PLACE,
     PICKUP_DONE,
-    PICKUP_FAULT
+    PICKUP_FAULT,
+    PICKUP_BOOT,
+    PICKUP_WAIT_TRAY_HEIGHT
 };
 typedef struct
 {
@@ -18,6 +20,7 @@ typedef struct
     int32_t ring_extension_pulses;
 } PickupCycleStatus;
 extern volatile PickupCycleStatus pickup_cycle;
+bool PickupCycle_StartBootPose(void);
 bool PickupCycle_StartStore(void);
 bool PickupCycle_StartPlace(void);
 void PickupCycle_Update(void);

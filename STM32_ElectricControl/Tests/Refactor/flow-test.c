@@ -12,6 +12,7 @@
 #include "pickup_cycle.h"
 
 volatile PickupCycleStatus pickup_cycle;
+bool PickupCycle_StartBootPose(void){pickup_cycle.state=PICKUP_DONE;return true;}
 bool PickupCycle_StartStore(void){pickup_cycle.state=PICKUP_STORE;return true;}
 bool PickupCycle_StartPlace(void){pickup_cycle.state=PICKUP_PLACE;return true;}
 void PickupCycle_Update(void){}

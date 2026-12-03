@@ -82,6 +82,11 @@ static void StartAuto(float approach, float cruise, bool from_host)
     Owner(CONTROL_AUTO);
     Stage(AUTO_WAIT_VISION);
     control_mode.wait_ms = ROBOT_BOOT_WAIT_MS;
+    if (!PickupCycle_StartBootPose())
+    {
+        ControlMode_Release();
+        control_mode.reason = 5U;
+    }
 }
 
 void ControlMode_StartBootAuto(void)
@@ -209,8 +214,16 @@ void ControlMode_Update(void)
     {
     case AUTO_WAIT_VISION:
         Chassis_Stop();
+        PickupCycle_Update();
+        if (pickup_cycle.state == PICKUP_FAULT)
+        {
+            Fail(50U + pickup_cycle.fault);
+            break;
+        }
         WaitTime(now, ROBOT_BOOT_WAIT_MS);
-        if (control_mode.wait_ms == 0U)
+        if (pickup_cycle.wait_ms > control_mode.wait_ms)
+            control_mode.wait_ms = pickup_cycle.wait_ms;
+        if (control_mode.wait_ms == 0U && pickup_cycle.state == PICKUP_DONE)
         {
             if (now - last_run_ms >= ROBOT_VISION_RETRY_MS)
             {

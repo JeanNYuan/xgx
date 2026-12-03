@@ -82,7 +82,7 @@ function gripperTelemetry(payload){
 function dmZeroTelemetry(payload){
  if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5)};
 }
-function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255};}
+function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255,cycle:u(44)>>>24};}
 function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-5&&q<=-1;}
 function wrapDegrees(a){return ((a%360)+360)%360;}
 function motorToWorld(q,c={reference:-3.14,angle:180,direction:1}){return wrapDegrees(c.angle+(q-c.reference)*c.direction*180/Math.PI);}
