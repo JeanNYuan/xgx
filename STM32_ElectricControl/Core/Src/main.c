@@ -90,6 +90,19 @@ void SystemClock_Config(void);
    0 = 原行为：上电 360mm/s 纯巡线，物块视觉只在任务/action14 时启用 */
 #define MIDDLE_BLOCK_BOOT_APPROACH 1
 
+#if MIDDLE_BLOCK_BOOT_APPROACH
+/* 上电先静止 5 秒等两块 K230 开机，再握手确认两边都在线，才允许直行。 */
+#define MIDDLE_BOOT_WAIT_MS      5000U
+#define MIDDLE_RUN_RETRY_MS       500U
+#define MIDDLE_LINE_MIN_FRAMES    3U   /* 巡线板连续 STEER 帧 = 摄像头已跑起来 */
+#define MIDDLE_BLOCK_MIN_FRAMES   3U   /* 物块板 $P 帧 = 摄像头已跑起来 */
+static bool middle_started;
+static bool middle_line_ready;
+static bool middle_block_ready;
+static uint32_t middle_last_run_ms;
+static const ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
+#endif
+
 #if defined(CAN_BENCH_HSI16)
 static void CAN_Bench_ConfigureHsi16(void)
 {
@@ -196,13 +209,9 @@ int main(void)
   BlockVision_Init(&huart2);
   Mission_Init();
 #if MIDDLE_BLOCK_BOOT_APPROACH
-  /* 上电低速直行找第二块：不启动巡线，物块视觉并行监听，第二块对准后直接停车。 */
-  {
-    ChassisVelocity middle_velocity = {120.0f, 0.0f, 0.0f};
-    BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
-    robot_can.vision_enabled = 0U;
-    (void)Chassis_SetVelocity(&middle_velocity);
-  }
+  /* 上电先不动：等 5 秒 + 两块 K230 握手成功，主循环才给 120mm/s 直行速度。 */
+  BlockVision_EnableMiddleWatch(1U);   /* K230 AUTO_RUN 用 session=1 */
+  robot_can.vision_enabled = 0U;
 #else
   LineFollow_Start();   /* 上电自动巡线；任务启动/色环接管由 Mission 暂停并接管 */
 #endif
@@ -234,8 +243,42 @@ int main(void)
 #elif defined(ZDT42_MOTOR_TARGET)
 #if defined(ZDT42_VISION_TARGET)
 #if MIDDLE_BLOCK_BOOT_APPROACH
-    /* 上电第二块接近模式：不跑巡线；底盘保持 120mm/s 直行，
-       物块视觉检测到第二块对准后直接 Chassis_Stop()。 */
+    /* 上电第二块接近模式：先静止，5 秒后与两块 K230 握手；
+       两边都在线才给 120mm/s 直行，第二块对准后 BlockVision_Update() 直接停车。 */
+    if (!middle_started)
+    {
+        uint32_t now = HAL_GetTick();
+        if (now < MIDDLE_BOOT_WAIT_MS)
+        {
+            Chassis_Stop();
+        }
+        else if (!middle_line_ready || !middle_block_ready)
+        {
+            /* armed=false：LineFollow_Update() 只解析/计数，绝不接管底盘。 */
+            if (now - middle_last_run_ms >= MIDDLE_RUN_RETRY_MS)
+            {
+                middle_last_run_ms = now;
+                LineFollow_SendRun();     /* 每 500ms 唤醒巡线板，直到收到 STEER */
+            }
+            LineFollow_Update();
+            if (line_follow.received_frames >= MIDDLE_LINE_MIN_FRAMES)
+            {
+                middle_line_ready = true;
+            }
+            if (block_vision.frames >= MIDDLE_BLOCK_MIN_FRAMES)
+            {
+                middle_block_ready = true;
+            }
+            Chassis_Stop();
+        }
+        else
+        {
+            /* 握手完成：停掉巡线输出，避免残留 STEER 干扰；随后才给直行速度。 */
+            LineFollow_Pause();
+            (void)Chassis_SetVelocity(&middle_velocity);
+            middle_started = true;
+        }
+    }
 #else
     /* 上电自动巡线；Mission 取放阶段会 PauseVision 让出底盘，
        物块视觉由 Mission 分阶段启用。手动接管时 vision_enabled=0。 */

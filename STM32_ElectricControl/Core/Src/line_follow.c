@@ -231,6 +231,25 @@ void LineFollow_Init(UART_HandleTypeDef *uart)
     ArmReceive();
 }
 
+void LineFollow_SendRun(void)
+{
+    if (!vision_uart || input_simulated)
+    {
+        return;
+    }
+    char run_command[32];
+    if (session_id)
+    {
+        (void)snprintf(run_command, sizeof(run_command), "$RUN,%lu\n", (unsigned long)session_id);
+    }
+    else
+    {
+        (void)snprintf(run_command, sizeof(run_command), "$RUN\n");
+    }
+    (void)SendText(run_command);
+    ++line_follow.run_tx_frames;
+}
+
 void LineFollow_Start(void)
 {
     if (line_follow.state == LINE_FOLLOW_STOPPED)

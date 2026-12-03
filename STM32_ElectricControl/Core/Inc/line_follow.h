@@ -45,6 +45,8 @@ bool LineFollow_SetGains(float kp, float ki, float kd);
 void LineFollow_RxCplt(UART_HandleTypeDef *uart);
 void LineFollow_UartError(UART_HandleTypeDef *uart);
 void LineFollow_Init(UART_HandleTypeDef *uart);
+/* 只发一次 $RUN 唤醒 K230，不武装底盘控制（上电握手用）。 */
+void LineFollow_SendRun(void);
 /* Start a new run after initialization or after completing a crossing task. */
 void LineFollow_Start(void);
 void LineFollow_Pause(void);
