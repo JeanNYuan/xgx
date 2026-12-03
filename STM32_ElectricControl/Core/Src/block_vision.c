@@ -118,7 +118,7 @@ void BlockVision_Update(void)
     the center band once; that frame must not latch middle_done and freeze
     the chassis. Require the ring to really be near the grab center. */
  if(middle_approach&&(phase_seen&&block_vision.state==2U&&Color(block_vision.color))
-    &&(!ring_watch||(abs(block_vision.dx)<=30&&abs(block_vision.dy)<=24))){
+    &&(!ring_watch||(abs(block_vision.dx)<=60&&abs(block_vision.dy)<=30))){
   robot_can.vision_enabled=0U;
   Chassis_Stop();
   block_vision.phase=1U;        /* 1=对位中：停车后开始自动对准 */

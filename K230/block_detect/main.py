@@ -653,7 +653,7 @@ def main():
                         dy = int(ry - GRAB_Y)
                         deg = math.degrees(math.atan(dx / F_PX))
                         deg_x100 = int(deg * 100)
-                        on_target = (abs(deg_x100) <= 200 and abs(dx) <= 30 and abs(dy) <= 24)
+                        on_target = (abs(deg_x100) <= 2500 and abs(dx) <= 60 and abs(dy) <= 30)
                     else:
                         # fallback: any red target (dashed ring blurred into a
                         # patch at speed) is valid; use its centroid as center.
@@ -667,7 +667,7 @@ def main():
                             dy = int(ry - GRAB_Y)
                             deg = math.degrees(math.atan(dx / F_PX))
                             deg_x100 = int(deg * 100)
-                            on_target = (abs(deg_x100) <= 200 and abs(dx) <= 30 and abs(dy) <= 24)
+                            on_target = (abs(deg_x100) <= 2500 and abs(dx) <= 60 and abs(dy) <= 30)
 
             _ring_dbg_ms = time.ticks_ms()
             if PHASE >= 4 and time.ticks_diff(_ring_dbg_ms, _ring_dbg_last) >= 500:
