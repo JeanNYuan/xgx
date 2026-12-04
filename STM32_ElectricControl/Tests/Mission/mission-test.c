@@ -48,18 +48,19 @@ static void aligned(uint8_t color){assert(mission.state==MISSION_ALIGN);block_vi
 static void finish_phase(unsigned phase,uint8_t color){assert(mission.phase==phase);Mission_Update();assert(mission.state==MISSION_ALIGN);aligned(color);assert(mission.state==MISSION_ACT);Mission_Update();}
 static void group(unsigned g,unsigned count,const uint8_t*step){uint8_t p[32]={27};p[1]=(uint8_t)g;put(p+24,count);assert(Mission_Command(27,p)==1);for(unsigned i=0;i<count;i++){memcpy(p,step,32);p[0]=27;p[1]=(uint8_t)g;p[2]=(uint8_t)i;assert(Mission_Command(27,p)==1);}memset(p,0,32);p[0]=27;p[1]=(uint8_t)g;p[3]=255;assert(Mission_Command(27,p)==1);}
 int main(int argc,char**argv){
+ StepExecution test_execution={0};
  /* Actual mission runner + actual robot_pose conversion: coordinate wire steps. */
  uint8_t w[32]={27,0,0,6};float a=180,v=1;memcpy(w+8,&a,4);memcpy(w+12,&v,4);put(w+20,5000);
  assert(ValidStep(w));a=0;memcpy(w+8,&a,4);assert(!ValidStep(w));a=180;memcpy(w+8,&a,4);world_valid=false;assert(!ValidStep(w));world_valid=true;
  dm4310.online=1;dm4310.state=1;dm4310.updated_ms=tick;dm4310.received=1;mission.mode=MISSION_INJECT_HARDWARE;mission.state=MISSION_TEST_GROUP;
- assert(Issue(w)&&fabsf(last_dm+3.14f)<1e-5f);dm4310.position_rad=-3.14f;assert(!Reached(w));dm4310.received++;assert(!Reached(w));tick+=251;dm4310.updated_ms=tick;assert(Reached(w));
+ assert(Issue(w,&test_execution)&&fabsf(last_dm+3.14f)<1e-5f);dm4310.position_rad=-3.14f;assert(!Reached(w,&test_execution));dm4310.received++;assert(!Reached(w,&test_execution));tick+=251;dm4310.updated_ms=tick;assert(Reached(w,&test_execution));
  groups[0].count=1;groups[0].ready=true;memcpy(groups[0].raw[0],w,32);Mission_InvalidateGimbalGroups();assert(!groups[0].ready);
  w[3]=7;w[4]=6;w[6]=94;w[7]=1;float mm=116;memcpy(w+8,&mm,4);assert(!ValidStep(w));
- assert(RobotPose_ConfigureAxis(6,3200,8,100,0));assert(ValidStep(w));zdt42_status[5].received=1;assert(Issue(w)&&last_axis==6&&last_pulses==6400);
- zdt42_status[5].position_deg=720;zdt42_results[5]=ZDT42_RESULT_ACK;assert(!Reached(w));zdt42_status[5].received++;assert(!Reached(w));tick+=251;assert(Reached(w));
- w[4]=5;mm=30;memcpy(w+8,&mm,4);assert(!ValidStep(w));assert(RobotPose_ConfigureAxis(5,3200,-10,50,360));assert(ValidStep(w)&&Issue(w)&&last_axis==5&&last_pulses==9600);
+ assert(RobotPose_ConfigureAxis(6,3200,8,100,0));assert(ValidStep(w));zdt42_status[5].received=1;assert(Issue(w,&test_execution)&&last_axis==6&&last_pulses==6400);
+ zdt42_status[5].position_deg=720;zdt42_results[5]=ZDT42_RESULT_ACK;assert(!Reached(w,&test_execution));zdt42_status[5].received++;assert(!Reached(w,&test_execution));tick+=251;assert(Reached(w,&test_execution));
+ w[4]=5;mm=30;memcpy(w+8,&mm,4);assert(!ValidStep(w));assert(RobotPose_ConfigureAxis(5,3200,-10,50,360));assert(ValidStep(w)&&Issue(w,&test_execution)&&last_axis==5&&last_pulses==9600);
  w[4]=6;mm=-1;memcpy(w+8,&mm,4);assert(!ValidStep(w));w[4]=4;assert(!ValidStep(w));
- world_valid=false;w[3]=6;w[4]=0;mission.state=MISSION_TEST_GROUP;assert(!Issue(w)&&mission.fault==4);world_valid=true;
+ world_valid=false;w[3]=6;w[4]=0;mission.state=MISSION_TEST_GROUP;assert(!Issue(w,&test_execution)&&mission.fault==4);world_valid=true;
  memset((void*)&dm4310,0,sizeof(dm4310));memset((void*)zdt42_status,0,sizeof(zdt42_status));memset((void*)zdt42_results,0,sizeof(zdt42_results));memset(robot_linear_axis,0,sizeof(robot_linear_axis));dm_moves=0;axis_moves=0;tick=0;
  puts("PASS: world/mm mission validation, actual axis conversion, frozen targets, fresh-feedback/stable completion, zero invalidation and missing-basis cancellation");
  Gripper_Init();Mission_Init();assert(control(2)==-24);assert(control(1)==1);assert(mission.state==MISSION_ROUTE_PICK);
@@ -99,6 +100,30 @@ int main(int argc,char**argv){
   zdt42_status[5].position_deg=360;zdt42_results[5]=ZDT42_RESULT_ACK;advance(1);assert(mission.state==MISSION_TEST_GROUP);zdt42_status[5].received++;advance(1);zdt42_status[5].updated_ms=tick;advance(260);Mission_Update();assert(mission.state==MISSION_DONE&&!robot_can.vision_enabled);
  }
  puts("PASS: new groups5..12 independent upload/query/hash/run/completion, unrelated offline devices ignored, unenabled required axis correctly refused");
+
+ /* Different motors are issued in one poll; the next batch waits for BOTH arrivals. */
+ Mission_Init(); tick=100; robot_can.disable_latched=0; dm4310.safety_fault=0;
+ memset((void*)zdt42_status,0,sizeof(zdt42_status));
+ memset((void*)hiwonder_servo,0,sizeof(hiwonder_servo));
+ for(unsigned i=4;i<6;i++){zdt42_status[i].online=1;zdt42_status[i].motor_flags=1;zdt42_status[i].updated_ms=tick;zdt42_status[i].received=10;}
+ uint8_t begin[32]={27};put(begin+24,3);assert(Mission_Command(27,begin)==1);
+ uint8_t pair[32]={27,0,0,1,5,250,94,1};float expected_deg=360;put(pair+8,3200);memcpy(pair+12,&expected_deg,4);put(pair+20,5000);assert(Mission_Command(27,pair)==1);
+ pair[2]=1;pair[4]=6;pair[29]=1;assert(Mission_Command(27,pair)==1);
+ pair[2]=2;pair[3]=4;pair[4]=0;pair[29]=0;put(pair+16,100);assert(Mission_Command(27,pair)==1);
+ begin[3]=255;assert(Mission_Command(27,begin)==1);uint32_t moves_before=axis_moves;
+ assert(Mission_Command(26,selected)==1);Mission_Update();assert(axis_moves==moves_before+2&&mission.step==0);
+ zdt42_status[4].position_deg=360;zdt42_status[4].received++;zdt42_results[4]=ZDT42_RESULT_ACK;
+ advance(1);advance(260);assert(mission.step==0&&axis_moves==moves_before+2);
+ zdt42_status[5].position_deg=360;zdt42_status[5].received++;zdt42_results[5]=ZDT42_RESULT_ACK;
+ advance(1);advance(260);assert(mission.step==2&&mission.completed_steps==2);
+ Mission_Update();advance(100);Mission_Update();assert(mission.state==MISSION_DONE&&mission.completed_steps==3);
+ /* Duplicate hardware, first-step join and confirmation inside a batch are rejected on seal. */
+ Group invalid={0};invalid.count=2;invalid.raw[0][3]=1;invalid.raw[0][4]=5;invalid.raw[1][3]=7;invalid.raw[1][4]=5;invalid.raw[1][29]=1;assert(!ValidBatches(&invalid));
+ invalid.raw[1][4]=6;assert(ValidBatches(&invalid));invalid.raw[0][29]=1;assert(!ValidBatches(&invalid));invalid.raw[0][29]=0;invalid.raw[1][3]=8;assert(!ValidBatches(&invalid));
+ /* A single selected member never starts the rest of its parallel batch. */
+ Mission_Init();groups[0]=invalid;groups[0].count=2;groups[0].raw[1][3]=1;groups[0].raw[1][4]=6;put(groups[0].raw[1]+20,5000);groups[0].ready=true;
+ zdt42_status[5].updated_ms=tick;uint8_t isolated[32]={26,7,0,0,1,1};assert(Mission_Command(26,isolated)==1);Mission_Update();assert(batch_end==2&&mission.step==1);advance(300);Mission_Update();assert(mission.state==MISSION_DONE&&mission.completed_steps==1);
+ puts("PASS: independent concurrent motor arrival contexts, wait-all barrier, no duplicate sends, conflicting batches rejected, single-step isolated");
  puts("PASS: four-ring full route, six phases, RGB inventory/held-first placement, duplicate/old rings, dry-run isolation, heartbeat loss, duplicate colors, manual confirmation, transactional upload, single-step and new-feedback completion");
 }
 

@@ -23,7 +23,7 @@ function command(seq,action,args={}){
  if(action===34&&(Math.abs(a.position)>12.5||![-1,1].includes(a.vx)))throw Error("世界角度标定无效");
  if(action===35&&(![5,6].includes(a.address)||a.pulses<=0||!a.position||(a.address===6&&a.velocity<0)))throw Error("直线轴标定无效");
  if(action===32){
-  if(![0,1,2,3].includes(args.controlMode))throw Error("控制模式无效");p[1]=args.controlMode;
+  if(![0,1,2,3,4].includes(args.controlMode))throw Error("控制模式无效");p[1]=args.controlMode;
   const speed=args.controlSpeed??120,cruise=args.controlCruise??360;
   if(!Number.isFinite(speed)||!Number.isFinite(cruise)||!Number.isFinite(Math.fround(speed))||!Number.isFinite(Math.fround(cruise))||speed<=0||cruise<=0)throw Error("速度必须为可表示的正数");
   v.setFloat32(12,speed,true);v.setFloat32(16,cruise,true);
@@ -82,7 +82,7 @@ function gripperTelemetry(payload){
 function dmZeroTelemetry(payload){
  if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5),safetyFault:u(6),safetyCount:u(7)};
 }
-function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255,cycle:u(44)>>>24};}
+function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),routeSupported:!!(u(44)&2),originalRoute:!!(u(44)&4),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255,cycle:u(44)>>>24};}
 function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-5&&q<=-1;}
 function wrapDegrees(a){return ((a%360)+360)%360;}
 function motorToWorld(q,c={reference:-3.14,angle:180,direction:1}){return wrapDegrees(c.angle+(q-c.reference)*c.direction*180/Math.PI);}

@@ -171,6 +171,7 @@ function received(frame){
  if(dmZeroSnapshot.safetyFault&&dmZeroSnapshot.safetyCount!==previousSafetyCount){const why=["","实际位置到达−5rad限位","实际运动方向反了","越过本次运动范围","运动中反馈中断","反馈角度跳变/绕圈","运动中电机失能或故障"][dmZeroSnapshot.safetyFault]||"未知保护";notify("云台保护已锁存："+why+"；检查线路和实际位置后复位。",true);}
  window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===36){try{gripperSnapshot=P.gripperTelemetry(frame.payload);lastGripperMs=performance.now();deviceStore.gripper(gripperSnapshot,lastGripperMs);window.XgxGripper?.render();refreshButtons();}catch(e){log(e.message);}return;}
+ if(frame.kind===42){try{window.XgxVisionMonitor?.receiveLine(frame.payload);}catch(e){log(e.message);}return;}
  if(frame.kind===35){try{window.XgxGroups?.receive(frame.payload);}catch(e){log(e.message);}try{window.XgxVisionMonitor?.receive(frame.payload);}catch(e){log(e.message);}return;}
  if(frame.kind===34){try{servoSnapshot=P.servoTelemetry(frame.payload);lastServoMs=performance.now();deviceStore.servos(servoSnapshot,lastServoMs);renderServos();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===33&&(frame.payload.length===72||frame.payload.length===96)){

@@ -53,7 +53,7 @@ async function command(action,args,check=()=>{}){
 }
 function requireBoard(){if(!supported())throw Error("动作组与独立循迹需要本次更新的ROBOT_MISSION固件");if(snapshot.latched)throw Error("全部失能已锁存，请复位F407");}
 async function upload(check){
- requireBoard();requireCoordinates();if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=group().steps.map((s,i)=>M.step(gi,i,s,profile)),wanted=M.groupHash(profile,gi);
+ requireBoard();requireCoordinates();M.batches(group().steps);if(group().steps.some(s=>s.parallel)&&!(state.features&8))throw Error("并行动作需要本次更新的固件，请重新编译烧录");if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=group().steps.map((s,i)=>M.step(gi,i,s,profile)),wanted=M.groupHash(profile,gi);
  if(!steps.length)throw Error("请先给当前组添加步骤");
  g("Progress").textContent="正在下发“"+group().name+"”…";
  await command(27,M.groupHeader(gi,steps.length),check);for(const raw of steps)await command(27,raw,check);await command(27,M.groupHeader(gi,steps.length,true),check);
@@ -108,7 +108,7 @@ function render(){
  if(!busy){g("Progress").textContent=!live()?"等待动作组反馈":launching?"等待固件执行状态…":state.state===9?"正在运行“"+(profile.groups[state.group]?.name??("组"+(state.group+1)))+"” · 步骤 "+Math.min(state.step+1,state.groupCount)+" / "+state.groupCount+(state.waitingConfirm?" · 等待人工确认":""):state.fault&&thisGroup?"本组上次运行停止："+(M.faults[state.fault]??state.fault):state.state===6&&thisGroup?"动作组完成。底盘保持暂停，可调整参数、再次运行或继续循迹。":"只需调当前组。可先预演，再单步测试和整组运行。";}
  for(const x of document.querySelectorAll("#agSteps input,#agSteps select,#agSteps button,#agName,#agSelect,#agAddGroup,#agCopyGroup,#agAddStep,#agImport,#agPpr5,#agPpr6,#agConfirmPpr"))x.disabled=blocked;
  if(blocked){for(const x of document.querySelectorAll("[data-drive],#axisEnable,#axisDisable,#moveAxis,#dmEnable,#dmDisable,#moveDm,#servoEnable,#servoMode,#servoMove,#servoMinus,#servoPlus,#servoUnload,#servoStop,#gripClose,#gripOpen,#gripApply,#gripHold,#gripOff,#applyAccel,#applyDmRoute,#startVision,#setGains"))x.disabled=true;}
- for(const card of document.querySelectorAll(".group-step"))card.classList.toggle("running",live()&&state.state===9&&state.group===index()&&Number(card.dataset.step)===state.step);
+ for(const card of document.querySelectorAll(".group-step"))card.classList.toggle("running",live()&&state.state===9&&state.group===index()&&Number(card.dataset.step)>=state.step&&Number(card.dataset.step)<(()=>{let end=state.step+1;while(end<group().steps.length&&group().steps[end].parallel)end++;return end;})());
  for(const [id,card]of feedback){const value=deviceStore.view(id,performance.now(),!!writer);const amount=id==="gripper"?value.values.pulse:value.values.position;card.children[1].textContent=Number.isFinite(amount)?amount.toFixed(id==="gripper"?0:2)+(id==="gripper"?" μs":id==="dm"?" rad":"°"):"—";card.children[2].textContent=value.online?value.status:(value.status==="等待反馈"?"等待设备反馈":"无新反馈"+(Number.isFinite(value.age)?" · "+Math.round(value.age)+" ms":""));card.children[2].className=value.tone;
   if(poseSnapshot&&performance.now()-lastPoseMs<1500){if(id==="dm"&&(poseSnapshot.flags&1)&&Number.isFinite(value.values.position))card.children[1].textContent=poseSnapshot.theta.toFixed(2)+"° 世界 / "+value.values.position.toFixed(3)+" rad";
    if((id==="4"||id==="5")&&(poseSnapshot.flags&(id==="4"?4:2)))card.children[1].textContent=(id==="4"?poseSnapshot.height:poseSnapshot.radius).toFixed(2)+" mm "+(id==="4"?"高度z":"半径r");}}
@@ -142,8 +142,12 @@ function build(){
  list.steps.forEach((s,i)=>{
   const card=el("article",undefined,"group-step");card.dataset.step=i;const head=el("div",undefined,"group-step-head"),fields=el("div",undefined,"group-step-fields");head.appendChild(el("strong","步骤 "+(i+1)));
   const type=el("select");for(const [code,label]of [[1,"5/6号龙门架位置"],[2,"DM原始位置 rad"],[6,"DM世界角度 °"],[7,"龙门架半径r / 高度z mm"],[3,"7号转盘角度"],[5,"SG90夹爪脉宽"],[4,"等待"],[8,"人工确认"]]){const o=el("option",label);o.value=code;type.appendChild(o);}type.value=s.type;type.onchange=()=>{Object.assign(s,DebugDefaults.step(Number(type.value)));delete s.needsZeroTeach;changed();build();};head.appendChild(type);
-  for(const [label,fn]of [["上移",()=>{if(i)[list.steps[i-1],list.steps[i]]=[s,list.steps[i-1]];}],["下移",()=>{if(i+1<list.steps.length)[list.steps[i+1],list.steps[i]]=[s,list.steps[i+1]];}],["删除",()=>list.steps.splice(i,1)]]){const b=el("button",label);b.onclick=()=>{fn();changed();build();};head.appendChild(b);}
-  card.appendChild(head);card.appendChild(fields);
+  for(const [label,fn]of [["上移",()=>{if(i)[list.steps[i-1],list.steps[i]]=[s,list.steps[i-1]];}],["下移",()=>{if(i+1<list.steps.length)[list.steps[i+1],list.steps[i]]=[s,list.steps[i+1]];}],["删除",()=>list.steps.splice(i,1)]]){const b=el("button",label);b.onclick=()=>{fn();if(list.steps[0])list.steps[0].parallel=false;changed();build();};head.appendChild(b);}
+  card.appendChild(head);
+  let batch=1;for(let j=1;j<=i;j++)if(!list.steps[j].parallel)batch++;
+  card.appendChild(el("p","执行批次 "+batch+(s.parallel?" · 与上一步同时启动":" · 等上一批全部完成后启动"),"hint"));
+  if(i){const merge=el("button",s.parallel?"拆开 · 等上一步完成":"合并到上一步 · 同时启动");merge.onclick=()=>{s.parallel=!s.parallel;try{M.batches(list.steps);}catch(e){s.parallel=!s.parallel;notify(e.message,true);return;}changed();build();};card.appendChild(merge);}
+  card.appendChild(fields);
   if([1,7].includes(s.type)||s.type===3){const label=el("label","设备"),device=el("select");for(const id of [1,7].includes(s.type)?[5,6]:s.device===8?[7,8]:[7]){const o=el("option",id+(id===7?" · 转盘":id===8?" · 已退役夹爪，请改SG90步骤":s.type===7?(id===5?" · 高度z":" · 半径r"):" · 龙门架"));o.value=id;device.appendChild(o);}device.value=s.device;device.onchange=()=>{s.device=Number(device.value);s.target=null;s.timedGrip=false;changed();build();};label.appendChild(device);fields.appendChild(label);}
   if([1,2,3,5,6,7].includes(s.type))field(fields,s.type===6?"世界角度 θ °":s.type===7?(s.device===5?"目标高度 z mm":"目标半径 r mm"):s.type===1?"目标绝对脉冲":s.type===2?"目标位置 rad":s.type===5?"SG90脉宽 μs":"目标角度 °",s.target,v=>{s.target=v;if([2,6].includes(s.type)){delete s.needsZeroTeach;build();}},{min:s.type===6||s.type===7&&s.device===6?0:s.type===5?500:s.type===3?0:s.type===2?-5:undefined,max:s.type===6?359.99999:s.type===5?2500:s.type===3?240:s.type===2?-1:undefined,step:[1,5].includes(s.type)?1:"any"});
   if([1,2,6,7].includes(s.type))field(fields,[1,7].includes(s.type)?"速度 RPM":"速度上限 rad/s",s.speed,v=>s.speed=v,{min:[1,7].includes(s.type)?1:0});

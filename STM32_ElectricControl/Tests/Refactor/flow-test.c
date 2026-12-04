@@ -137,5 +137,26 @@ int main(void)
     assert(control_mode.mode==CONTROL_MANUAL&&control_mode.reason==1);
     initialize();approach();robot_can.disable_latched=1;poll();commands=motion_commands;
     step(10000);assert(control_mode.mode==CONTROL_MANUAL&&motion_commands==commands&&velocity.vx==0);
+    /* Explicit original route skips ALL boot/grasp/placement mechanism calls. */
+    initialize();assert(ControlMode_Select(4,999,999)==1);
+    assert(control_mode.original_route&&pickup_cycle.state==PICKUP_IDLE);
+    feed_block(1,'?',0,0,0,8);step(20);feed_block(1,'?',0,0,0,8);step(20);feed_block(1,'?',0,0,0,8);
+    for(unsigned i=0;i<248;i++){assert(ControlMode_Select(3,0,0)==1);step(20);feed_block(1,'?',0,0,0,8);}
+    assert(control_mode.stage==AUTO_APPROACH_BLOCK&&velocity.vx==120);
+    align_block();assert(pickup_cycle.state==PICKUP_IDLE);
+    for(unsigned i=0;i<249;i++){ControlMode_Select(3,0,0);step(20);feed_block(1,'?',0,0,0,8);}
+    assert(control_mode.stage==AUTO_HOLD_BLOCK);
+    ControlMode_Select(3,0,0);step(20);assert(control_mode.stage==AUTO_FOLLOW_RING);
+    feed_line();assert(velocity.vx==360);
+    feed_block(4,'R',60,20,0,1);assert(control_mode.stage==AUTO_ALIGN_RING&&!robot_can.vision_enabled);
+    for(unsigned i=0;i<ALIGN_RING_FRAMES;i++){step(20);feed_block(4,'R',0,0,1,2);}
+    assert(control_mode.stage==AUTO_FINISHED&&pickup_cycle.state==PICKUP_IDLE&&velocity.vx==0);
+    ControlMode_Select(0,0,0);assert(!control_mode.original_route);
+    /* Byte fragments remain observable while paused, without moving the chassis. */
+    uint32_t before_frames=line_follow.received_frames, before_moves=motion_commands;
+    uint8_t raw[9]={0xaa,0x55,3,0x22,42,20,0,0,0};raw[8]=crc(raw+2,6);
+    for(unsigned i=0;i<9;i++){*line_rx=raw[i];line_uart.RxState=HAL_UART_STATE_READY;LineFollow_RxCplt(&line_uart);poll();}
+    assert(line_follow.received_frames==before_frames+1&&line_follow.error_px==20&&line_follow.seq==42&&line_follow.last_frame_ms==tick&&motion_commands==before_moves);
+    puts("PASS: original route mode4, exact five-second holds, 120/360 speeds, ring stop, no mechanism calls, passive line diagnostics without motion");
     puts("PASS: flow waits for storage completion before line following; ring alignment starts placement, completion holds stop; cancellation/timeouts retained");
 }

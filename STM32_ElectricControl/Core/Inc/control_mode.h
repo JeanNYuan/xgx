@@ -26,6 +26,7 @@ typedef enum
 typedef struct
 {
     uint32_t mode, stage, revision, changed_ms, wait_ms, reason;
+    uint32_t original_route;
     float approach_speed, cruise_speed;
 } ControlModeStatus;
 

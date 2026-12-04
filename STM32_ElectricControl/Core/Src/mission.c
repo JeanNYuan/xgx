@@ -20,12 +20,20 @@ typedef struct
 } Group;
 static Group groups[MISSION_GROUPS];
 volatile MissionStatus mission;
-static uint32_t entered, heartbeat, step_started, issued_ms, stable_since, baseline, stop_mask;
-static bool issued, stable, ring_seen, confirmed;
+static uint32_t entered, heartbeat, step_started, stable_since, stop_mask;
+static bool stable, ring_seen, confirmed;
+typedef struct
+{
+    uint32_t issued_ms, stable_since, baseline;
+    float target;
+    bool issued, stable, done;
+} StepExecution;
+static StepExecution execution[MISSION_STEPS];
+static uint32_t batch_end;
+static bool batch_active;
 static uint8_t picked_color;
 static uint16_t last_ring;
 static uint32_t queried_group;
-static float issued_target; /* Frozen rad/degree goal for the currently issued coordinate step. */
 static uint32_t U32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -74,7 +82,8 @@ static bool ServoReady(unsigned id)
 }
 static bool DmReady(void)
 {
-    return !dm4310.safety_fault && dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U && dm4310.state == 1U;
+    return !dm4310.safety_fault && dm4310.online && HAL_GetTick() - dm4310.updated_ms < 500U &&
+           dm4310.state == 1U;
 }
 static bool StepReady(const uint8_t *p)
 {
@@ -98,7 +107,7 @@ void Mission_Stop(uint32_t reason)
     PauseVision();
     mission.fault = reason;
     mission.waiting_confirmation = 0;
-    issued = false;
+    batch_active = false;
     confirmed = false;
     if (motion)
     {
@@ -207,7 +216,7 @@ static void BeginGroup(uint32_t group, uint32_t state)
     mission.group = group;
     mission.group_count = groups[group].ready ? groups[group].count : 0;
     mission.step = 0;
-    issued = false;
+    batch_active = false;
     confirmed = false;
     step_started = HAL_GetTick();
     mission.waiting_confirmation = 0;
@@ -279,54 +288,54 @@ static void GroupDone(void)
             Phase(mission.phase + 1U);
     }
 }
-static bool Issue(const uint8_t *p)
+static bool Issue(const uint8_t *p, StepExecution *e)
 {
     uint32_t type = p[3], id = p[4];
-    issued_ms = HAL_GetTick();
-    stable = false;
+    e->issued_ms = HAL_GetTick();
+    e->stable = false;
     if (type == 1)
     {
-        baseline = zdt42_status[id - 1].received;
+        e->baseline = zdt42_status[id - 1].received;
         return Zdt42_Request(ZDT42_MOVE_ABSOLUTE, (uint8_t)id,
                              (int32_t)((uint16_t)p[6] | ((uint16_t)p[7] << 8)), (int32_t)U32(p + 8),
                              p[5]);
     }
     if (type == 2)
     {
-        baseline = dm4310.received;
+        e->baseline = dm4310.received;
         return Dm4310_SetPosition(F32(p + 8), F32(p + 12));
     }
     if (type == 6)
     {
-        if (!Dm4310_WorldToPosition(F32(p + 8), &issued_target))
+        if (!Dm4310_WorldToPosition(F32(p + 8), &e->target))
         {
             Mission_Stop(4);
             return false;
         }
-        baseline = dm4310.received;
-        return Dm4310_SetPosition(issued_target, F32(p + 12));
+        e->baseline = dm4310.received;
+        return Dm4310_SetPosition(e->target, F32(p + 12));
     }
     if (type == 7)
     {
         int32_t pulses;
-        if (!RobotPose_AxisTarget(id, F32(p + 8), &pulses, &issued_target))
+        if (!RobotPose_AxisTarget(id, F32(p + 8), &pulses, &e->target))
         {
             Mission_Stop(4);
             return false;
         }
-        baseline = zdt42_status[id - 1].received;
+        e->baseline = zdt42_status[id - 1].received;
         return Zdt42_Request(ZDT42_MOVE_ABSOLUTE, (uint8_t)id,
                              (int32_t)((uint16_t)p[6] | ((uint16_t)p[7] << 8)), pulses, p[5]);
     }
     if (type == 3)
     {
-        baseline = hiwonder_servo[id - 7].received;
+        e->baseline = hiwonder_servo[id - 7].received;
         return HiwonderServo_Request(HIWONDER_MOVE, id, (uint32_t)lroundf(F32(p + 8) / 0.24f),
                                      U32(p + 16)) == 1;
     }
     if (type == 5)
     {
-        baseline = gripper.completed;
+        e->baseline = gripper.completed;
         return Gripper_Command(1U, U32(p + 8), U32(p + 16)) == 1;
     }
     if (type == 8)
@@ -336,13 +345,13 @@ static bool Issue(const uint8_t *p)
     }
     return true;
 }
-static bool Reached(const uint8_t *p)
+static bool Reached(const uint8_t *p, StepExecution *e)
 {
     uint32_t type = p[3], id = p[4], now = HAL_GetTick();
     if (type == 4)
-        return now - issued_ms >= U32(p + 16);
+        return now - e->issued_ms >= U32(p + 16);
     if (type == 5)
-        return gripper.enabled && !gripper.moving && gripper.completed != baseline &&
+        return gripper.enabled && !gripper.moving && gripper.completed != e->baseline &&
                gripper.pulse_us == U32(p + 8);
     if (type == 8)
         return confirmed;
@@ -355,7 +364,7 @@ static bool Reached(const uint8_t *p)
             Mission_Stop(4);
             return false;
         }
-        arrived = s->received > baseline && zdt42_results[id - 1] == ZDT42_RESULT_ACK &&
+        arrived = s->received > e->baseline && zdt42_results[id - 1] == ZDT42_RESULT_ACK &&
                   fabsf(s->position_deg - F32(p + 12)) <= 0.5f && abs(s->speed_rpm) <= 1;
     }
     if (type == 7)
@@ -366,15 +375,16 @@ static bool Reached(const uint8_t *p)
             Mission_Stop(4);
             return false;
         }
-        arrived = s->received > baseline && zdt42_results[id - 1] == ZDT42_RESULT_ACK &&
-                  fabsf(s->position_deg - issued_target) <= 0.5f && abs(s->speed_rpm) <= 1;
+        arrived = s->received > e->baseline && zdt42_results[id - 1] == ZDT42_RESULT_ACK &&
+                  fabsf(s->position_deg - e->target) <= 0.5f && abs(s->speed_rpm) <= 1;
     }
     if (type == 6)
-        arrived = dm4310.received > baseline &&
-                  fabsf(dm4310.position_rad - issued_target) <= 0.02f &&
+        arrived = dm4310.received > e->baseline &&
+                  fabsf(dm4310.position_rad - e->target) <= 0.02f &&
                   fabsf(dm4310.velocity_rad_s) < 0.08f;
     if (type == 2)
-        arrived = dm4310.received > baseline && fabsf(dm4310.position_rad - F32(p + 8)) <= 0.02f &&
+        arrived = dm4310.received > e->baseline &&
+                  fabsf(dm4310.position_rad - F32(p + 8)) <= 0.02f &&
                   fabsf(dm4310.velocity_rad_s) < 0.08f;
     if (type == 3)
     {
@@ -384,23 +394,27 @@ static bool Reached(const uint8_t *p)
             Mission_Stop(4);
             return false;
         }
-        bool new_position = s->received > baseline && now - s->updated_ms[0] <= now - issued_ms;
+        bool new_position =
+            s->received > e->baseline && now - s->updated_ms[0] <= now - e->issued_ms;
         arrived =
-            new_position && (p[28] == 1 ? now - issued_ms >= U32(p + 16)
+            new_position && (p[28] == 1 ? now - e->issued_ms >= U32(p + 16)
                                         : fabsf((float)s->position * 0.24f - F32(p + 8)) <= 0.75f);
     }
     if (!arrived)
     {
-        stable = false;
+        e->stable = false;
         return false;
     }
-    if (!stable)
+    if (!e->stable)
     {
-        stable = true;
-        stable_since = now;
+        e->stable = true;
+        e->stable_since = now;
     }
-    return now - stable_since >= 250U;
+    return now - e->stable_since >= 250U;
 }
+/* Byte 29 joins this step to the previous batch. Each member owns its arrival state.
+ * Commands are submitted in one poll, then the whole batch waits at a barrier.
+ * Physical buses serialize packets; this is concurrent motion, not hardware sync. */
 static void StepGroup(void)
 {
     if (mission.step >= mission.group_count)
@@ -408,45 +422,107 @@ static void StepGroup(void)
         GroupDone();
         return;
     }
-    const uint8_t *p = groups[mission.group].raw[mission.step];
     uint32_t now = HAL_GetTick();
-    if (now - step_started >= U32(p + 20))
+    if (!batch_active)
     {
-        Mission_Stop(5);
-        return;
-    }
-    if (mission.mode != MISSION_DRY_RUN && !StepReady(p))
-    {
-        Mission_Stop(3);
-        return;
-    }
-    if (!issued)
-    {
-        if (mission.mode == MISSION_DRY_RUN)
-        {
-            issued = true;
-            issued_ms = now;
-            if (p[3] == 8)
-                mission.waiting_confirmation = 1;
-        }
-        else
-            issued = Issue(p);
-        return;
-    }
-    bool done = mission.mode == MISSION_DRY_RUN
-                    ? (p[3] == 8 ? confirmed
-                                 : now - issued_ms >=
-                                       (p[3] == 3 || p[3] == 4 || p[3] == 5 ? U32(p + 16) : 300U))
-                    : Reached(p);
-    if (done && Running())
-    {
-        ++mission.step;
-        ++mission.completed_steps;
-        issued = false;
+        batch_end = mission.step + 1U;
+        while (batch_end < mission.group_count && groups[mission.group].raw[batch_end][29])
+            ++batch_end;
+        memset(execution, 0, sizeof(execution));
         confirmed = false;
         mission.waiting_confirmation = 0;
         step_started = now;
+        batch_active = true;
     }
+    /* Check all unfinished members before issuing any new command. */
+    for (uint32_t i = mission.step; i < batch_end; ++i)
+    {
+        const uint8_t *p = groups[mission.group].raw[i];
+        if (execution[i].done)
+            continue;
+        if (now - step_started >= U32(p + 20))
+        {
+            Mission_Stop(5);
+            return;
+        }
+        if (mission.mode != MISSION_DRY_RUN && !StepReady(p))
+        {
+            Mission_Stop(3);
+            return;
+        }
+    }
+    bool all_done = true;
+    for (uint32_t i = mission.step; i < batch_end; ++i)
+    {
+        const uint8_t *p = groups[mission.group].raw[i];
+        StepExecution *e = &execution[i];
+        if (e->done)
+            continue;
+        if (!e->issued)
+        {
+            if (mission.mode == MISSION_DRY_RUN)
+            {
+                e->issued = true;
+                e->issued_ms = now;
+                if (p[3] == 8)
+                    mission.waiting_confirmation = 1;
+            }
+            else
+                e->issued = Issue(p, e);
+            if (!Running())
+                return;
+            all_done = false;
+            continue;
+        }
+        e->done = mission.mode == MISSION_DRY_RUN
+                      ? (p[3] == 8 ? confirmed
+                                   : now - e->issued_ms >=
+                                         (p[3] == 3 || p[3] == 4 || p[3] == 5 ? U32(p + 16) : 300U))
+                      : Reached(p, e);
+        if (!Running())
+            return;
+        if (!e->done)
+            all_done = false;
+    }
+    if (all_done)
+    {
+        mission.completed_steps += batch_end - mission.step;
+        mission.step = batch_end;
+        batch_active = false;
+        confirmed = false;
+        mission.waiting_confirmation = 0;
+    }
+}
+static unsigned StepDevice(const uint8_t *p)
+{
+    return p[3] == 1 || p[3] == 7   ? p[4]
+           : p[3] == 2 || p[3] == 6 ? 1U
+           : p[3] == 3              ? 7U
+           : p[3] == 5              ? 8U
+                                    : 0U;
+}
+static bool ValidBatches(const Group *g)
+{
+    uint32_t devices = 0;
+    if (g->count && g->raw[0][29])
+        return false;
+    for (unsigned i = 0; i < g->count; ++i)
+    {
+        const uint8_t *p = g->raw[i];
+        if (p[29] > 1U)
+            return false;
+        if (!p[29])
+            devices = 0;
+        /* Confirmation is a separate barrier, never hidden inside a moving batch. */
+        if (p[3] == 8 && (p[29] || (i + 1U < g->count && g->raw[i + 1U][29])))
+            return false;
+        unsigned device = StepDevice(p);
+        if (device && (devices & (1U << device)))
+            return false;
+        if (device)
+            devices |= 1U << device;
+    }
+    return true;
 }
 void Mission_OnRing(uint16_t event_id, uint8_t color)
 {
@@ -491,8 +567,8 @@ void Mission_Update(void)
         return;
     }
 
-    if (!robot_can.vision_enabled)
-        LineFollow_DiscardPausedInput();
+    /* LineFollow_Update always parses; its armed gate alone controls motion.
+     * Do not discard split UART frames while monitoring a paused chassis. */
     if (robot_can.disable_latched)
     {
         stop_mask = 0;
@@ -609,6 +685,8 @@ int8_t Mission_Command(uint8_t action, const uint8_t *p)
         {
             if (g->received != (uint16_t)((1U << g->count) - 1U))
                 return -21;
+            if (!ValidBatches(g))
+                return -1;
             g->ready = true;
             queried_group = group;
         }

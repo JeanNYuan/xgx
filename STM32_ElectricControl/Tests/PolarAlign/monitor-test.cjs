@@ -24,3 +24,13 @@ get('vmExport').onclick();assert(lastBlob.text.includes('utc,mcu_ms,phase,color,
 c.XgxVisionMonitor.reset();assert.strictEqual(get('vmDx').textContent,'—');
 c.writer=null;timers[0]();assert.strictEqual(get('vmLink').textContent,'串口未连接');
 console.log('PASS: existing telemetry decoded, signed dx/dy/angle, count-based FPS, loss distinguished from stale, pause keeps live values, CSV and disconnect reset; no send API needed');
+
+// Both cameras update independently; stale target data cannot hide live line data.
+c.writer={};get("vmPause").onclick();time+=200;
+const line=new Uint8Array(80),lv=new DataView(line.buffer);lv.setUint32(0,1,true);lv.setUint32(4,12000,true);
+[7,-23,250,111,20,42,2,3,9999,4,0,0,7,123,0].forEach((v,i)=>lv.setInt32(8+4*i,v,true));
+c.XgxVisionMonitor.receiveLine(line);
+assert.strictEqual(get('vmLineError').textContent,'-23');assert.strictEqual(get('vmLineLink').textContent,'数据在线');assert(get('vmLineValidity').textContent.includes('丢线'));assert.strictEqual(get('vmLineFlags').textContent,'42 / 0x2');
+get('vmLineExport').onclick();assert(lastBlob.text.includes('utc,time,state,error,steer,frames'));
+time+=600;timers[0]();assert.strictEqual(get('vmLineLink').textContent,'数据超时');
+console.log('PASS: independent line packet, signed pixel error, flags, loss versus stale, own CSV');

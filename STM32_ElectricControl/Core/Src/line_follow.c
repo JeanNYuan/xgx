@@ -151,14 +151,16 @@ static void OnSteer(uint32_t now)
         return;
     }
     ++line_follow.received_frames;
+    /* Passive diagnostics are refreshed even when motion is paused. */
+    line_follow.error_px = (int16_t)error_px;
+    line_follow.seq = frame[4];
+    line_follow.flags = frame[7];
+    line_follow.last_frame_ms = now;
     if (!armed && (line_follow.state != LINE_FOLLOW_CROSS || (frame[7] & CROSS_FLAG) == 0U))
     {
         return;
     }
 
-    line_follow.error_px = (int16_t)error_px;
-    line_follow.seq = frame[4];
-    line_follow.flags = frame[7];
     if (!run_sent)
     {
         return;

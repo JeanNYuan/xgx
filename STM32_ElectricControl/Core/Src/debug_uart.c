@@ -43,7 +43,7 @@ static uint32_t last_telemetry;
 static uint32_t last_config_ms;
 static uint32_t last_servo_ms;
 #if defined(ZDT42_VISION_TARGET)
-static uint32_t last_mission_ms;
+static uint32_t last_mission_ms, last_line_ms;
 /* main.c 维护的上电第二块接近模式握手状态 */
 extern volatile uint32_t middle_watch_debug;
 #endif
@@ -100,7 +100,8 @@ static bool Queue(uint8_t kind, uint32_t sequence, const uint8_t *payload, uint1
        an ACK must not be dropped behind periodic telemetry. */
     uint8_t free_slots = (uint8_t)((tx_tail + TX_SLOTS - tx_head - 1U) % TX_SLOTS);
     if ((kind == 0x20U || kind == 0x21U || kind == 0x22U || kind == 0x23U || kind == 0x24U ||
-         kind == 0x25U || kind == 0x26U || kind == 0x27U || kind == 0x28U || kind == 0x29U) &&
+         kind == 0x25U || kind == 0x26U || kind == 0x27U || kind == 0x28U || kind == 0x29U ||
+         kind == 0x2AU) &&
         free_slots <= 2U)
     {
         ++debug_uart.telemetry_skipped;
@@ -169,9 +170,16 @@ static void Command(void)
         return;
     }
 #if defined(ROBOT_VISION_DEBUG_TARGET)
-    if(action==36U && p[1]==3U){
-        if(awaiting){Ack(waiting_sequence,waiting_action,-3,true);awaiting=false;}
-        ++debug_uart.valid_commands;Ack(sequence,action,PolarAlign_Command(p),true);return;
+    if (action == 36U && p[1] == 3U)
+    {
+        if (awaiting)
+        {
+            Ack(waiting_sequence, waiting_action, -3, true);
+            awaiting = false;
+        }
+        ++debug_uart.valid_commands;
+        Ack(sequence, action, PolarAlign_Command(p), true);
+        return;
     }
 #endif
     if (awaiting || robot_can.request != ROBOT_IDLE)
@@ -186,7 +194,12 @@ static void Command(void)
     }
 #if defined(ZDT42_VISION_TARGET)
 #if defined(ROBOT_VISION_DEBUG_TARGET)
-    if(action==36U){++debug_uart.valid_commands;Ack(sequence,action,PolarAlign_Command(p),true);return;}
+    if (action == 36U)
+    {
+        ++debug_uart.valid_commands;
+        Ack(sequence, action, PolarAlign_Command(p), true);
+        return;
+    }
 #endif
     if (action == ROBOT_CONTROL_MODE)
     {
@@ -366,8 +379,14 @@ static void Configuration(uint32_t now)
         PutFloat(p + 72 + 4 * i, chassis_motion_config[i]);
     (void)Queue(0x21U, now, p, sizeof(p));
     uint8_t zero[32] = {0};
-    const uint32_t z[] = {
-        1U, now, dm4310.zero_state, dm4310.zero_count, dm4310.zero_requests, dm4310.zero_sent_ms, dm4310.safety_fault, dm4310.safety_count};
+    const uint32_t z[] = {1U,
+                          now,
+                          dm4310.zero_state,
+                          dm4310.zero_count,
+                          dm4310.zero_requests,
+                          dm4310.zero_sent_ms,
+                          dm4310.safety_fault,
+                          dm4310.safety_count};
     for (unsigned i = 0; i < 8; i++)
         Put32(zero + i * 4U, z[i]);
     (void)Queue(0x25U, now, zero, sizeof(zero));
@@ -457,6 +476,34 @@ static void GripperTelemetry(uint32_t now)
     (void)Queue(0x24U, now, p, sizeof(p));
 }
 #if defined(ZDT42_VISION_TARGET)
+static void LineTelemetry(uint32_t now)
+{
+    /* Read-only line camera diagnostics; no changes to the K230 protocol. */
+    uint8_t l[80] = {0};
+    Put32(l, 1U);
+    Put32(l + 4, now);
+    const uint32_t fields[] = {line_follow.state,
+                               (uint32_t)(int32_t)line_follow.error_px,
+                               (uint32_t)(int32_t)line_follow.steer,
+                               line_follow.received_frames,
+                               now - line_follow.last_frame_ms,
+                               line_follow.seq,
+                               line_follow.flags,
+                               line_follow.cross_count,
+                               line_follow.rx_bytes,
+                               line_follow.bad_frames,
+                               line_follow.rx_errors,
+                               line_follow.tx_errors,
+                               line_follow.run_tx_frames,
+                               line_follow.pid_updates,
+                               line_follow.command_errors};
+    for (unsigned i = 0; i < 15; ++i)
+        Put32(l + 8 + 4 * i, fields[i]);
+    PutFloat(l + 68, line_follow.target_vx_mm_s);
+    PutFloat(l + 72, line_follow.target_vy_mm_s);
+    PutFloat(l + 76, line_follow.target_omega_rad_s);
+    (void)Queue(0x2AU, now, l, sizeof(l));
+}
 static void MissionTelemetry(uint32_t now)
 {
     uint8_t p[160] = {0};
@@ -498,7 +545,7 @@ static void MissionTelemetry(uint32_t now)
         Put32(p + 8 + 4 * i, values[i]);
     PutFloat(p + 136, mission.line_speed);
     Put32(p + 140, mission.completed_steps);
-    Put32(p + 144, 7U);
+    Put32(p + 144, 15U); /* bit3: independent parallel step contexts */
     Put32(p + 148, Mission_QueriedGroup());
     Put32(p + 152, Mission_GroupHash(Mission_QueriedGroup()));
     Put32(p + 156, middle_watch_debug); /* 上电第二块握手/放行状态，见 main.c 注释 */
@@ -515,22 +562,34 @@ static void MissionTelemetry(uint32_t now)
     Put32(c + 32, control_mode.wait_ms);
     Put32(c + 36, line_follow.received_frames);
     Put32(c + 40, block_vision.frames);
-    Put32(c + 44, 1U | ((pickup_cycle.step + 1U) << 8) | (pickup_cycle.count << 16) | (pickup_cycle.state << 24));
+    Put32(c + 44, 3U | (control_mode.original_route ? 4U : 0U) | ((pickup_cycle.step + 1U) << 8) |
+                      (pickup_cycle.count << 16) | (pickup_cycle.state << 24));
     (void)Queue(0x27U, now, c, sizeof(c));
 #if defined(ROBOT_VISION_DEBUG_TARGET)
-    uint8_t a[84]={0};
-    Put32(a,1U);Put32(a+4,now);Put32(a+8,polar_align.state);Put32(a+12,polar_align.fault);
-    Put32(a+16,polar_align.configured);Put32(a+20,polar_align.moves);
-    PutFloat(a+24,polar_align.theta_gain);PutFloat(a+28,polar_align.extension_gain);
-    PutFloat(a+32,polar_align.max_angle_rad);PutFloat(a+36,polar_align.max_pulses);
-    PutFloat(a+40,polar_align.goal_rad);Put32(a+44,(uint32_t)polar_align.goal_pulses);
-    Put32(a+48,(uint32_t)block_vision.dx);Put32(a+52,(uint32_t)block_vision.dy);
-    Put32(a+56,block_vision.frames);Put32(a+60,now-block_vision.last_frame_ms);
-    PutFloat(a+64,dm4310.position_rad);PutFloat(a+68,zdt42_status[5].position_deg*3200.0f/360.0f);
-    Put32(a+72,block_vision.color);Put32(a+76,block_vision.state);Put32(a+80,block_vision.vision_phase);
-    (void)Queue(0x29U,now,a,sizeof(a));
+    uint8_t a[84] = {0};
+    Put32(a, 1U);
+    Put32(a + 4, now);
+    Put32(a + 8, polar_align.state);
+    Put32(a + 12, polar_align.fault);
+    Put32(a + 16, polar_align.configured);
+    Put32(a + 20, polar_align.moves);
+    PutFloat(a + 24, polar_align.theta_gain);
+    PutFloat(a + 28, polar_align.extension_gain);
+    PutFloat(a + 32, polar_align.max_angle_rad);
+    PutFloat(a + 36, polar_align.max_pulses);
+    PutFloat(a + 40, polar_align.goal_rad);
+    Put32(a + 44, (uint32_t)polar_align.goal_pulses);
+    Put32(a + 48, (uint32_t)block_vision.dx);
+    Put32(a + 52, (uint32_t)block_vision.dy);
+    Put32(a + 56, block_vision.frames);
+    Put32(a + 60, now - block_vision.last_frame_ms);
+    PutFloat(a + 64, dm4310.position_rad);
+    PutFloat(a + 68, zdt42_status[5].position_deg * 3200.0f / 360.0f);
+    Put32(a + 72, block_vision.color);
+    Put32(a + 76, block_vision.state);
+    Put32(a + 80, block_vision.vision_phase);
+    (void)Queue(0x29U, now, a, sizeof(a));
 #endif
-
 }
 #endif
 void DebugUart_Init(UART_HandleTypeDef *uart)
@@ -641,6 +700,13 @@ void DebugUart_Poll(void)
     {
         last_mission_ms = now;
         MissionTelemetry(now);
+    }
+    /* Stagger this packet away from the mission/servo burst: adding a status
+     * source must not starve the existing gripper telemetry or command ACKs. */
+    if (now - last_line_ms >= 200U && now - last_mission_ms >= 80U)
+    {
+        last_line_ms = now;
+        LineTelemetry(now);
     }
 #endif
     if (now - last_servo_ms >= 200U)

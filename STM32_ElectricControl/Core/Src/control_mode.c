@@ -47,6 +47,7 @@ void ControlMode_Release(void)
     LineFollow_Pause();
     BlockVision_SetEnabled(false);
     host_controlled = false;
+    control_mode.original_route = 0U;
     Stage(AUTO_IDLE);
     middle_watch_debug = 0U;
     Owner(CONTROL_MANUAL);
@@ -68,14 +69,16 @@ void ControlMode_Claim(uint32_t owner)
 #endif
     PickupCycle_Cancel();
     host_controlled = false;
+    control_mode.original_route = 0U;
     Owner(owner);
     Stage(AUTO_IDLE);
     control_mode.reason = 0U;
 }
 
-static void StartAuto(float approach, float cruise, bool from_host)
+static void StartAuto(float approach, float cruise, bool from_host, bool original_route)
 {
     ControlMode_Release();
+    control_mode.original_route = original_route ? 1U : 0U;
     control_mode.reason = 0U;
     control_mode.approach_speed = approach;
     control_mode.cruise_speed = cruise;
@@ -90,8 +93,8 @@ static void StartAuto(float approach, float cruise, bool from_host)
     LineFollow_SetSession(0U);
     Owner(CONTROL_AUTO);
     Stage(AUTO_WAIT_VISION);
-    control_mode.wait_ms = ROBOT_BOOT_WAIT_MS;
-    if (!PickupCycle_StartBootPose())
+    control_mode.wait_ms = control_mode.original_route ? 5000U : ROBOT_BOOT_WAIT_MS;
+    if (!control_mode.original_route && !PickupCycle_StartBootPose())
     {
         ControlMode_Release();
         control_mode.reason = 5U;
@@ -101,7 +104,7 @@ static void StartAuto(float approach, float cruise, bool from_host)
 void ControlMode_StartBootAuto(void)
 {
     if (!robot_can.disable_latched)
-        StartAuto(ROBOT_APPROACH_MM_S, ROBOT_CRUISE_MM_S, false);
+        StartAuto(ROBOT_APPROACH_MM_S, ROBOT_CRUISE_MM_S, false, false);
 }
 
 int32_t ControlMode_Select(uint32_t mode, float speed, float cruise)
@@ -114,8 +117,12 @@ int32_t ControlMode_Select(uint32_t mode, float speed, float cruise)
         return 1;
     }
 #if defined(ROBOT_VISION_DEBUG_TARGET)
-    if (mode == CONTROL_AUTO) return -31;
+    if (mode == CONTROL_AUTO)
+        return -31;
 #endif
+    bool original_route = mode == 4U;
+    if (original_route)
+        mode = CONTROL_AUTO;
     if (mode > CONTROL_AUTO)
         return -1;
     if (mode == CONTROL_MANUAL)
@@ -147,7 +154,8 @@ int32_t ControlMode_Select(uint32_t mode, float speed, float cruise)
         Owner(CONTROL_LINE);
     }
     else
-        StartAuto(speed, cruise, true);
+        StartAuto(original_route ? 120.0f : speed, original_route ? 360.0f : cruise, true,
+                  original_route);
     return 1;
 }
 
@@ -172,6 +180,12 @@ static void StopLine(void)
 static void BeginMechanism(bool place)
 {
     Chassis_Stop();
+    if (control_mode.original_route)
+    {
+        BlockVision_SetEnabled(false);
+        Stage(place ? AUTO_FINISHED : AUTO_HOLD_BLOCK);
+        return;
+    }
     /* Release vision's axis-6 stop owner before sending mechanism commands.
      * The camera continues streaming; no STOP command is sent to the K230. */
     BlockVision_SetEnabled(false);
@@ -226,16 +240,18 @@ void ControlMode_Update(void)
     {
     case AUTO_WAIT_VISION:
         Chassis_Stop();
-        PickupCycle_Update();
-        if (pickup_cycle.state == PICKUP_FAULT)
+        if (!control_mode.original_route)
+            PickupCycle_Update();
+        if (!control_mode.original_route && pickup_cycle.state == PICKUP_FAULT)
         {
             Fail(50U + pickup_cycle.fault);
             break;
         }
-        WaitTime(now, ROBOT_BOOT_WAIT_MS);
-        if (pickup_cycle.wait_ms > control_mode.wait_ms)
+        WaitTime(now, control_mode.original_route ? 5000U : ROBOT_BOOT_WAIT_MS);
+        if (!control_mode.original_route && pickup_cycle.wait_ms > control_mode.wait_ms)
             control_mode.wait_ms = pickup_cycle.wait_ms;
-        if (control_mode.wait_ms == 0U && pickup_cycle.state == PICKUP_DONE)
+        if (control_mode.wait_ms == 0U &&
+            (control_mode.original_route || pickup_cycle.state == PICKUP_DONE))
         {
             if (now - last_run_ms >= ROBOT_VISION_RETRY_MS)
             {
@@ -285,6 +301,19 @@ void ControlMode_Update(void)
     case AUTO_HOLD_BLOCK:
     case AUTO_PLACE_BLOCK:
         Chassis_Stop();
+        if (control_mode.original_route)
+        {
+            WaitTime(now, 5000U);
+            if (control_mode.wait_ms == 0U)
+            {
+                BlockVision_EnableRingWatch(session, 'R');
+                (void)LineFollow_SetSpeed(control_mode.cruise_speed);
+                LineFollow_Start();
+                robot_can.vision_enabled = 1U;
+                Stage(AUTO_FOLLOW_RING);
+            }
+            break;
+        }
         PickupCycle_Update();
         control_mode.wait_ms = pickup_cycle.wait_ms;
         if (pickup_cycle.state == PICKUP_FAULT)
