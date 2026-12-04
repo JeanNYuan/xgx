@@ -31,5 +31,5 @@ button.onclick=async()=>{
  }else localPending=false;
  render();
 };
-window.XgxDmZero={render,receive,reset(){seenRequests=seenCount=null;localPending=false;}};render();
+window.XgxDmZero={render,receive,canConfirm:()=>live()&&!localPending&&[0,2].includes(dmZeroSnapshot.state)&&!dmZeroSnapshot.safetyFault&&!!snapshot?.dm?.online,reset(){seenRequests=seenCount=null;localPending=false;}};render();
 })();

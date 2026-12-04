@@ -8,7 +8,7 @@ const faults={0:"无",1:"KEY0/全部失能锁存",2:"模拟联调心跳超时",3
 function finite(value,label){if(!Number.isFinite(value)||!Number.isFinite(Math.fround(value)))throw Error(label+"不是有效数值");return value;}
 function integer(value,min,max,label){if(!Number.isInteger(value)||value<min||value>max)throw Error(label+"超出范围");return value;}
 function raw(action){const p=new Uint8Array(32);p[0]=action;return p;}
-function control(op,{group=0,armed=false,hash=0,speed=80,single=false,index=0,session=0}={}){const p=raw(26),v=new DataView(p.buffer);p[1]=integer(op,0,11,"操作");p[2]=integer(group,0,11,"动作组");p[3]=armed?165:0;p[4]=single?1:0;p[5]=integer(index,0,15,"步骤");v.setUint32(12,session>>>0,true);if(op===9||op===10){if(speed<=0)throw Error("循迹速度必须大于0");v.setFloat32(8,finite(speed,"循迹速度"),true);}else v.setUint32(8,hash>>>0,true);return p;}
+function control(op,{group=0,armed=false,hash=0,speed=80,single=false,batch=false,index=0,session=0}={}){const p=raw(26),v=new DataView(p.buffer);p[1]=integer(op,0,11,"操作");p[2]=integer(group,0,11,"动作组");p[3]=armed?165:0;if(single&&batch)throw Error("单步与批次不能同时选择");p[4]=batch?2:single?1:0;p[5]=integer(index,0,15,"步骤");v.setUint32(12,session>>>0,true);if(op===9||op===10){if(speed<=0)throw Error("循迹速度必须大于0");v.setFloat32(8,finite(speed,"循迹速度"),true);}else v.setUint32(8,hash>>>0,true);return p;}
 function groupHeader(group,count,seal=false){const p=raw(27);p[1]=integer(group,0,11,"动作组");p[3]=seal?255:0;new DataView(p.buffer).setUint32(24,integer(count,0,16,"步骤数"),true);return p;}
 function step(group,index,s,profile){
  const p=raw(27),v=new DataView(p.buffer);p[29]=s.parallel?1:0;p[1]=integer(group,0,11,"动作组");p[2]=integer(index,0,15,"步骤");p[3]=integer(s.type,1,8,"步骤类型");

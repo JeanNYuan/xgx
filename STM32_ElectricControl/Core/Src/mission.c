@@ -807,8 +807,25 @@ int8_t Mission_Command(uint8_t action, const uint8_t *p)
         return -1;
     if (op >= 6 && (p[2] >= MISSION_GROUPS || !groups[p[2]].ready || !groups[p[2]].count))
         return -21;
-    if (op >= 6 && (p[4] > 1 || (p[4] && p[5] >= groups[p[2]].count)))
+    if (op >= 6 && (p[4] > 2 || (p[4] && p[5] >= groups[p[2]].count)))
         return -1;
+    unsigned selected_first = 0U, selected_end = 0U;
+    if (op >= 6)
+    {
+        selected_end = groups[p[2]].count;
+        if (p[4])
+        {
+            selected_first = p[5];
+            selected_end = selected_first + 1U;
+            if (p[4] == 2U)
+            {
+                while (selected_first && groups[p[2]].raw[selected_first][29])
+                    --selected_first;
+                while (selected_end < groups[p[2]].count && groups[p[2]].raw[selected_end][29])
+                    ++selected_end;
+            }
+        }
+    }
     if (mode != MISSION_DRY_RUN)
     {
         if (p[3] != 0xA5)
@@ -826,8 +843,8 @@ int8_t Mission_Command(uint8_t action, const uint8_t *p)
         }
         unsigned first = op >= 6 ? p[2] : 0U, last = op >= 6 ? (unsigned)p[2] + 1U : MISSION_GROUPS;
         for (unsigned g = first; g < last; g++)
-            for (unsigned i = op >= 6 && p[4] ? p[5] : 0;
-                 i < (op >= 6 && p[4] ? p[5] + 1U : groups[g].count); i++)
+            for (unsigned i = op >= 6 ? selected_first : 0;
+                 i < (op >= 6 ? selected_end : groups[g].count); i++)
                 if (!StepReady(groups[g].raw[i]))
                     return -23;
     }
@@ -852,8 +869,8 @@ int8_t Mission_Command(uint8_t action, const uint8_t *p)
         BeginGroup(p[2], MISSION_TEST_GROUP);
         if (p[4])
         {
-            mission.step = p[5];
-            mission.group_count = p[5] + 1U;
+            mission.step = selected_first;
+            mission.group_count = selected_end;
         }
     }
     else

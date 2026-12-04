@@ -52,8 +52,11 @@ async function command(action,args,check=()=>{}){
  check();const result=await send(action,args);check();return result;
 }
 function requireBoard(){if(!supported())throw Error("动作组与独立循迹需要本次更新的ROBOT_MISSION固件");if(snapshot.latched)throw Error("全部失能已锁存，请复位F407");}
+function encodedSteps(){
+ return group().steps.map((s,i)=>{try{return M.step(index(),i,s,profile);}catch(e){throw Error("动作组"+(index()+1)+" · 步骤"+(i+1)+"："+e.message);}});
+}
 async function upload(check){
- requireBoard();requireCoordinates();M.batches(group().steps);if(group().steps.some(s=>s.parallel)&&!(state.features&8))throw Error("并行动作需要本次更新的固件，请重新编译烧录");if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=group().steps.map((s,i)=>M.step(gi,i,s,profile)),wanted=M.groupHash(profile,gi);
+ requireBoard();requireCoordinates();M.batches(group().steps);if(group().steps.some(s=>s.parallel)&&!(state.features&8))throw Error("并行动作需要本次更新的固件，请重新编译烧录");if(group().steps.some(s=>s.type===5)&&!(state.features&2))throw Error("请烧录支持SG90夹爪的新固件");const gi=index(),steps=encodedSteps(),wanted=M.groupHash(profile,gi);
  if(!steps.length)throw Error("请先给当前组添加步骤");
  g("Progress").textContent="正在下发“"+group().name+"”…";
  await command(27,M.groupHeader(gi,steps.length),check);for(const raw of steps)await command(27,raw,check);await command(27,M.groupHeader(gi,steps.length,true),check);
@@ -70,12 +73,18 @@ function requireCoordinates(){
    const pulses=(a.degrees/360+(s.target-a.value)/a.scale)*a.ppr;if(!Number.isFinite(pulses)||pulses< -2147483648||pulses>2147483647)throw Error("毫米目标超出可表示的脉冲范围");}
  }
 }
-function run(physical,single=null){return job(async check=>{
- requireBoard();await upload(check);
- if(physical){const steps=single===null?group().steps:[group().steps[single]];await window.XgxAutoEnable?.group(steps,(action,args)=>command(action,args,check),check);check();}
+function batchRange(i){
+ const steps=group().steps;let start=i,end=i+1;
+ while(start>0&&steps[start].parallel)start--;
+ while(end<steps.length&&steps[end].parallel)end++;
+ return {start,end};
+}
+function run(physical,single=null,batch=false){return job(async check=>{
+ requireBoard();if(batch&&!(state.features&16))throw Error("运行本批次需要本次新固件，请先烧录ROBOT_VISION_DEBUG");await upload(check);
+ if(physical){const range=batch?batchRange(single):null;const steps=batch?group().steps.slice(range.start,range.end):single===null?group().steps:[group().steps[single]];await window.XgxAutoEnable?.group(steps,(action,args)=>command(action,args,check),check);check();}
  expectedRun=state.runId;launching=true;lastBeat=performance.now();
- await command(26,M.control(physical?6:7,{group:index(),armed:physical,single:single!==null,index:single??0}),check);
- notify(physical?"当前动作组已启动，循迹已暂停；完成后手动继续循迹":"正在预演当前组，机构不动作，循迹保持暂停");
+ await command(26,M.control(physical?6:7,{group:index(),armed:physical,single:single!==null&&!batch,batch,index:single??0}),check);
+ notify(batch?"本批次已启动：同时执行，全部完成后停车，不执行后面的批次":physical?"当前动作组已启动，循迹已暂停；完成后手动继续循迹":"正在预演当前组，机构不动作，循迹保持暂停");
  });}
 function startLine(){return job(async check=>{
  requireBoard();const speed=number("agLineSpeed");if(speed<=0)throw Error("循迹速度必须大于0");profile.speed=speed;save();cancelDrive(false);
@@ -136,6 +145,13 @@ function teach(s){
  if([2,6].includes(s.type))delete s.needsZeroTeach;
  changed();build();notify("已将当前位置填入此步；尚未发送运动命令");
 }
+function confirmStepZero(s){
+ if(locked()||!fresh())throw Error("请连接设备并停止动作后再确认");
+ if(!window.XgxDmZero?.canConfirm())throw Error("请等待云台设零完成及新反馈；设零失败时不能确认旧目标");
+ const copy={...s};delete copy.needsZeroTeach;M.step(index(),0,copy,profile);
+ if(s.type===6){if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("请等待新的世界坐标基准回读");P.worldToPosition(s.target,poseSnapshot);}
+ delete s.needsZeroTeach;changed();build();notify("已确认本步目标沿用当前零点，目标数值未改变，机构未运动；请重新下发动作组");
+}
 function build(){
  const list=group();g("Name").value=list.name;g("Title").textContent=list.name==="动作组"+(index()+1)?list.name:"动作组"+(index()+1)+" · "+list.name;g("Steps").innerHTML="";
  if(!list.steps.length)g("Steps").appendChild(el("div","点击“添加步骤”，选择机构并读取当前位置作为目标。","group-empty"));
@@ -155,7 +171,7 @@ function build(){
   if([1,7].includes(s.type))field(fields,"加速度档位",s.acc,v=>s.acc=v,{min:0,max:255,step:1});
   if([3,4,5].includes(s.type))field(fields,s.type===5?"渐变/等待时间 ms":s.type===3?"运行时间 ms":"等待时间 ms",s.duration,v=>s.duration=v,{min:0,max:[3,5].includes(s.type)?30000:60000,step:1});
   field(fields,"步骤超时 ms",s.timeout,v=>s.timeout=v,{min:500,max:120000,step:100});
-  if([2,6].includes(s.type)&&s.needsZeroTeach)card.appendChild(el("p","云台零点已改变：请重新读取位置或修改目标，再下发本组。","servo-power"));
+  if([2,6].includes(s.type)&&s.needsZeroTeach)card.appendChild(el("p","本步目标等待新零点确认：核对下面的目标数值，再点“确认本步目标沿用当前零点”；不必改成其他数值。","servo-power"));
   if(s.type===6){let hint="等待云台坐标回读";try{if(poseSnapshot)hint="对应DM "+P.worldToPosition(s.target,poseSnapshot).toFixed(5)+" rad；正前0°，正后180°，逆时针为正。";}catch(e){hint=e.message;}card.appendChild(el("p",hint,"hint"));}
   if(s.type===7)card.appendChild(el("p","绝对毫米目标，需先标定该轴；执行后等新反馈到位再继续下一步。目标须在实测机械行程内。","hint"));
   if(s.type===3&&s.device===8)card.appendChild(el("p","旧8号总线夹爪已停用，请将本步改为SG90夹爪脉宽并重新示教。","hint"));
@@ -164,6 +180,8 @@ function build(){
   if(s.type===2){const convert=el("button","将此步转换为世界角度");convert.onclick=()=>{try{if(!poseSnapshot?.valid||performance.now()-lastPoseMs>=1500)throw Error("请先等待有效的角度基准回读");if(s.needsZeroTeach||!P.dmPositionAllowed(s.target))throw Error("请先重新示教有效rad目标");s.target=Number(P.motorToWorld(s.target,poseSnapshot).toFixed(5));s.type=6;changed();build();notify("已转换此步草稿；请重新下发，机构未运动");}catch(e){notify(e.message,true);}};buttons.appendChild(convert);}
   if(s.type===7){const cal=el("button","前往毫米标定");cal.onclick=()=>{selectView("manualView");document.querySelector('[data-tab="gimbal"]').click();const input=document.getElementById("axisScale"+s.device);input.closest("details").open=true;input.scrollIntoView({block:"center"});input.focus();};buttons.appendChild(cal);}
   if(s.type===5)for(const [label,pulse]of [["夹紧1600μs",1600],["松开2500μs",2500]]){const b=el("button",label);b.onclick=()=>{s.target=pulse;changed();build();};buttons.appendChild(b);}
+  if([2,6].includes(s.type)&&s.needsZeroTeach){const confirm=el("button","确认本步目标沿用当前零点（不运动）","primary");confirm.onclick=()=>{try{confirmStepZero(s);}catch(e){notify(e.message,true);}};buttons.appendChild(confirm);}
+  const range=batchRange(i);if(range.end-range.start>1){const batch=el("button","运行本批次 · 步骤"+(range.start+1)+"～"+range.end,"primary");batch.onclick=()=>run(true,i,true);buttons.appendChild(batch);}
   const one=el("button","只运行此步");one.onclick=()=>run(true,i);buttons.appendChild(one);card.appendChild(buttons);g("Steps").appendChild(card);
  });render();
 }

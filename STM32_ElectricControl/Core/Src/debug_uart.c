@@ -545,7 +545,7 @@ static void MissionTelemetry(uint32_t now)
         Put32(p + 8 + 4 * i, values[i]);
     PutFloat(p + 136, mission.line_speed);
     Put32(p + 140, mission.completed_steps);
-    Put32(p + 144, 15U); /* bit3: independent parallel step contexts */
+    Put32(p + 144, 31U); /* bit3: parallel contexts; bit4: selected batch execution */
     Put32(p + 148, Mission_QueriedGroup());
     Put32(p + 152, Mission_GroupHash(Mission_QueriedGroup()));
     Put32(p + 156, middle_watch_debug); /* 上电第二块握手/放行状态，见 main.c 注释 */

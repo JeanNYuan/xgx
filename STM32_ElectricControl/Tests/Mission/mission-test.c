@@ -124,6 +124,22 @@ int main(int argc,char**argv){
  Mission_Init();groups[0]=invalid;groups[0].count=2;groups[0].raw[1][3]=1;groups[0].raw[1][4]=6;put(groups[0].raw[1]+20,5000);groups[0].ready=true;
  zdt42_status[5].updated_ms=tick;uint8_t isolated[32]={26,7,0,0,1,1};assert(Mission_Command(26,isolated)==1);Mission_Update();assert(batch_end==2&&mission.step==1);advance(300);Mission_Update();assert(mission.state==MISSION_DONE&&mission.completed_steps==1);
  puts("PASS: independent concurrent motor arrival contexts, wait-all barrier, no duplicate sends, conflicting batches rejected, single-step isolated");
+
+ /* Run a selected batch from its second member, excluding preceding/following actions. */
+ Mission_Init();groups[0].ready=true;groups[0].count=4;
+ uint32_t old_grip=gripper.completed;uint32_t old_moves=axis_moves;
+ for(unsigned j=0;j<4;j++){groups[0].raw[j][3]=5;put(groups[0].raw[j]+8,2500);put(groups[0].raw[j]+20,5000);}
+ for(unsigned j=1;j<=2;j++){
+  uint8_t *r=groups[0].raw[j];r[3]=1;r[4]=(uint8_t)(j+4);r[6]=94;r[7]=1;r[29]=(j==2);put(r+8,3200);float deg=360;memcpy(r+12,&deg,4);
+  zdt42_status[j+3].online=1;zdt42_status[j+3].motor_flags=1;zdt42_status[j+3].updated_ms=tick;zdt42_status[j+3].received=20;zdt42_status[j+3].position_deg=0;
+ }
+ uint8_t selected_batch[32]={26,6,0,165,2,2};
+ zdt42_status[4].motor_flags=0;assert(Mission_Command(26,selected_batch)==-23);zdt42_status[4].motor_flags=1;
+ assert(Mission_Command(26,selected_batch)==1);assert(mission.step==1&&mission.group_count==3);Mission_Update();assert(axis_moves==old_moves+2&&gripper.completed==old_grip);
+ for(unsigned j=4;j<6;j++){zdt42_status[j].received++;zdt42_status[j].position_deg=360;zdt42_results[j]=ZDT42_RESULT_ACK;}
+ advance(1);advance(260);Mission_Update();assert(mission.state==MISSION_DONE&&mission.completed_steps==2&&gripper.completed==old_grip);
+ selected_batch[4]=3;assert(Mission_Command(26,selected_batch)==-1);
+ puts("PASS: selected batch expands backward/forward, checks every participating axis, executes exactly two members and excludes other batches");
  puts("PASS: four-ring full route, six phases, RGB inventory/held-first placement, duplicate/old rings, dry-run isolation, heartbeat loss, duplicate colors, manual confirmation, transactional upload, single-step and new-feedback completion");
 }
 

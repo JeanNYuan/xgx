@@ -11,3 +11,15 @@ assert.doesNotThrow(()=>M.batches([a,b]));assert.equal(M.step(0,1,b,profile)[29]
 assert.throws(()=>M.batches([{...a,parallel:true}]));assert.throws(()=>M.batches([a,{...a,parallel:true}]));assert.throws(()=>M.batches([a,{type:8,parallel:true}]));
 profile.groups[0].steps=[a,b];const parallelHash=M.groupHash(profile,0);profile.groups[0].steps[1].parallel=false;assert.notEqual(M.groupHash(profile,0),parallelHash);
 console.log('PASS: parallel wire flag, JSON preservation, device conflicts and confirmation barriers, hash includes batch membership');
+
+assert.equal(M.control(6,{batch:true,index:2})[4],2);assert.equal(M.control(6,{single:true,index:2})[4],1);assert.throws(()=>M.control(6,{batch:true,single:true}));
+const fs=require('fs'),vm=require('vm'),source=fs.readFileSync(require('path').resolve(__dirname,'../../DebugHost/action-groups.js'),'utf8');
+const rangeCode=source.slice(source.indexOf('function batchRange('),source.indexOf('function run('));
+const sandbox={group:()=>({steps:[{},{},{parallel:true},{parallel:true},{}]})};vm.createContext(sandbox);vm.runInContext(rangeCode,sandbox);
+assert.deepEqual(JSON.parse(JSON.stringify(sandbox.batchRange(2))),{start:1,end:4});assert.deepEqual(JSON.parse(JSON.stringify(sandbox.batchRange(0))),{start:0,end:1});
+const confirmCode=source.slice(source.indexOf('function confirmStepZero('),source.indexOf('function build('));
+let allowed=true,saved=0;Object.assign(sandbox,{locked:()=>false,fresh:()=>true,window:{XgxDmZero:{canConfirm:()=>allowed}},M,index:()=>0,profile,changed:()=>saved++,build:()=>{},notify:()=>{}});vm.runInContext(confirmCode,sandbox);
+const pendingZero={type:2,target:-1.6,speed:5,needsZeroTeach:true};sandbox.confirmStepZero(pendingZero);assert.equal(pendingZero.target,-1.6);assert(!pendingZero.needsZeroTeach);assert.equal(saved,1);
+allowed=false;const unsettled={...pendingZero,needsZeroTeach:true};assert.throws(()=>sandbox.confirmStepZero(unsettled));assert(unsettled.needsZeroTeach);
+allowed=true;assert.throws(()=>sandbox.confirmStepZero({...pendingZero,target:0,needsZeroTeach:true}));
+console.log('PASS: batch command scope, batch range from middle member, explicit same-value zero confirmation persists only after validation');
