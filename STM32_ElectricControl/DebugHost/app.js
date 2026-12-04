@@ -30,7 +30,16 @@ const labels={0:"握手",1:"龙门架使能",2:"龙门架失能",3:"相对定位
 const results={"0":"空闲","1":"已发送","2":"电机 ACK","-1":"参数错误","-2":"无状态","-3":"未就绪","-4":"发送失败","-5":"应答超时","-6":"电机拒绝"};
 const stateLabels={0:"失能",1:"使能",8:"过压",9:"欠压",10:"过流",11:"MOS 过温",12:"电机过温",13:"通信丢失",14:"过载"};
 function text(id,value){$(id).textContent=value;}
-function notify(message,bad=false){text("notice",message);$("notice").classList.toggle("error",bad);}
+function noticeExpanded(expanded){
+ const panel=$("noticePanel"),button=$("noticeToggle");
+ panel.classList.toggle("collapsed",!expanded);button.textContent=expanded?"收起":"展开";button.setAttribute("aria-expanded",String(expanded));
+}
+$("noticeToggle").onclick=()=>noticeExpanded($("noticePanel").classList.contains("collapsed"));
+function notify(message,bad=false){
+ text("notice",message);$("notice").classList.toggle("error",bad);$("noticePanel").classList.toggle("has-error",bad);
+ text("noticeTitle",bad?"操作报错":"调试提示");
+ if(bad)noticeExpanded(true);
+}
 function log(message){logs.push(new Date().toLocaleTimeString()+"  "+message);if(logs.length>200)logs.shift();text("log",logs.join("\n"));$("log").scrollTop=$("log").scrollHeight;}
 function fresh(){return writer&&snapshot&&performance.now()-lastTelemetry<1200;}
 function manualReady(){return fresh()&&!snapshot.latched&&!snapshot.vision&&!snapshot.block&&!window.XgxGroups?.locked();}

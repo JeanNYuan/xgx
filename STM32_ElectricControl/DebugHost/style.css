@@ -28,3 +28,12 @@ nav{flex-wrap:wrap}#servos .actions{flex-wrap:wrap;margin:10px 0}#servos .action
 .control-modes{margin:18px 0}.control-modes .actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.control-modes button.active{outline:2px solid #51d6c2;outline-offset:2px}.control-modes .hint{overflow-wrap:anywhere}@media(max-width:650px){.control-modes .actions{grid-template-columns:1fr}}
 
 .polar-panel{border:1px solid #35465e;border-radius:10px;padding:12px;margin:12px 0}.polar-panel strong{display:block;color:#51d6c2;margin-top:6px}.polar-panel p{overflow-wrap:anywhere}.polar-panel details{margin-top:12px}
+
+/* Keep command feedback visible while editing steps far down the page. */
+.notice-side{position:fixed;right:20px;bottom:24px;width:320px;max-width:calc(100vw - 32px);z-index:1000;background:#131b27;border:1px solid #35465e;border-radius:12px;box-shadow:0 8px 30px #0008;overflow:hidden}
+.notice-side .notice-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid #35465e}
+.notice-side .notice-head strong{font-size:14px}.notice-side .notice-head button{min-height:28px;padding:3px 10px;font-size:12px}
+#noticePanel #notice{margin:0;border:0;border-radius:0;max-height:35vh;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.7;font-size:14px}
+#noticePanel.has-error{border-color:#b45665}#noticePanel.has-error .notice-head{color:#ffc0c3;background:#34202a;border-bottom-color:#6c3746}
+#noticePanel.collapsed{width:auto;min-width:170px}#noticePanel.collapsed #notice{display:none}#noticePanel.collapsed .notice-head{border-bottom:0}
+@media(max-width:650px){.notice-side{right:12px;bottom:12px;width:290px}#noticePanel #notice{max-height:25vh}}
