@@ -55,7 +55,7 @@ static void Hold(void)
 }
 void PolarAlign_Stop(void)
 {
-    if (polar_align.state == 1U || polar_align.state == 2U)
+    if (polar_align.state == 1U || polar_align.state == 2U || polar_align.state == 5U)
         Hold();
     if (polar_align.state != 3U)
         polar_align.state = 0U;
@@ -73,7 +73,7 @@ int32_t PolarAlign_Command(const uint8_t *p)
         return 1;
     if (op == 4U)
     {
-        if (polar_align.state != 1U && polar_align.state != 2U)
+        if (polar_align.state != 1U && polar_align.state != 2U && polar_align.state != 5U)
             return -22;
         heartbeat_ms = HAL_GetTick();
         return 1;
@@ -92,7 +92,7 @@ int32_t PolarAlign_Command(const uint8_t *p)
         return -30;
     if (op == 1U)
     {
-        if (polar_align.state == 1U || polar_align.state == 2U)
+        if (polar_align.state == 1U || polar_align.state == 2U || polar_align.state == 5U)
             return -30;
         float q = F32(p + 8), r = F32(p + 12), dq = F32(p + 16), dp = F32(p + 20);
         if (!isfinite(q) || !isfinite(r) || !isfinite(dq) || !isfinite(dp) ||
@@ -106,22 +106,46 @@ int32_t PolarAlign_Command(const uint8_t *p)
         polar_align.configured = 1U;
         return 1;
     }
+    /* Observation uses the existing phase protocol without enabling motors or
+     * granting either image controller permission to move the chassis/arm. */
+    if (op == 6U)
+    {
+        if (control_mode.mode != CONTROL_MANUAL)
+            return -30;
+        if (!(p[2] == 'R' || p[2] == 'G' || p[2] == 'B') || (p[3] != 2U && p[3] != 4U))
+            return -1;
+        ControlMode_Release();
+        ControlMode_Claim(CONTROL_ALIGN);
+        if (++session == 0U)
+            session = 1000U;
+        BlockVision_SetSession(session);
+        BlockVision_BeginPhase(p[3], p[2], false, false);
+        polar_align.state = 5U;
+        polar_align.fault = 0U;
+        polar_align.moves = 0U;
+        polar_align.dx = polar_align.dy = 0;
+        heartbeat_ms = HAL_GetTick();
+        return 1;
+    }
     if ((op != 2U && op != 5U) || !(p[2] == 'R' || p[2] == 'G' || p[2] == 'B'))
         return -1;
-    if(p[3]!=0U&&p[3]!=2U&&p[3]!=4U)return -1;
+    if (p[3] != 0U && p[3] != 2U && p[3] != 4U)
+        return -1;
     if (!polar_align.configured)
         return -21;
     if (!DmFresh() || !AxisFresh(4) || !AxisFresh(5) ||
         !Dm4310_PositionAllowed(dm4310.position_rad))
         return -4;
-    if(fabsf(dm4310.velocity_rad_s)>.08f || abs(zdt42_status[4].speed_rpm)>1 || abs(zdt42_status[5].speed_rpm)>1) return -13;
+    if (fabsf(dm4310.velocity_rad_s) > .08f || abs(zdt42_status[4].speed_rpm) > 1 ||
+        abs(zdt42_status[5].speed_rpm) > 1)
+        return -13;
     ControlMode_Release();
     ControlMode_Claim(CONTROL_ALIGN);
     if (++session == 0U)
         session = 1000U;
     BlockVision_SetSession(session);
     /* Read camera frames/stability only; never grant its old chassis actuator. */
-    BlockVision_BeginPhase(p[3]==4U?4U:2U, p[2], false, false);
+    BlockVision_BeginPhase(p[3] == 4U ? 4U : 2U, p[2], false, false);
     processed = first_frame = block_vision.frames;
     last_move_ms = started_ms = heartbeat_ms = HAL_GetTick();
     moving = false;
@@ -139,7 +163,7 @@ int32_t PolarAlign_Command(const uint8_t *p)
 }
 void PolarAlign_Update(void)
 {
-    if (polar_align.state != 1U && polar_align.state != 2U)
+    if (polar_align.state != 1U && polar_align.state != 2U && polar_align.state != 5U)
         return;
     if (control_mode.mode != CONTROL_ALIGN || robot_can.disable_latched)
     {
@@ -151,6 +175,12 @@ void PolarAlign_Update(void)
     if (now - heartbeat_ms >= 2000U)
     {
         Fault(8U);
+        return;
+    }
+    if (polar_align.state == 5U)
+    {
+        polar_align.dx = block_vision.dx;
+        polar_align.dy = block_vision.dy;
         return;
     }
     if (!DmFresh() || !AxisFresh(4) || !AxisFresh(5))

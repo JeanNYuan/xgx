@@ -50,9 +50,16 @@ int main(void){
  tick+=2100;fresh();PolarAlign_Update();assert(polar_align.state==3&&polar_align.fault==8);
  reset();assert(command(2,'R')==1);zdt42_status[4].position_deg=2;frame('R',20,20,1,1);assert(polar_align.fault==2&&!dm_moves);
  reset();assert(command(2,'R')==1);tick+=1600;fresh();PolarAlign_Update();assert(polar_align.fault==3&&!dm_moves);
- reset();dm4310.position_rad=-4.995f;assert(command(2,'R')==1);frame('R',40,0,1,1);assert(polar_align.fault==6&&!dm_moves);
+ reset();dm4310.position_rad=-12.495f;assert(command(2,'R')==1);frame('R',40,0,1,1);assert(polar_align.fault==6&&!dm_moves);
  reset();assert(command(2,'R')==1);frame('R',0,0,2,2);assert(polar_align.state==2&&!dm_moves);
  before=stops;assert(command(3,0)==1&&stops>before&&control_mode.mode==0);
  reset();control_mode.mode=CONTROL_AUTO;assert(command(2,'R')==-30);control_mode.mode=0;dm4310.safety_fault=1;assert(command(2,'R')==-4);
+ reset();dm4310.online=0;zdt42_status[4].online=zdt42_status[5].online=0;
+ uint8_t observe[32]={36,6,'R',2};assert(PolarAlign_Command(observe)==1&&polar_align.state==5);
+ frame('R',50,-20,1,1);assert(polar_align.dx==50&&polar_align.dy==-20&&!dm_moves&&!axis_moves);
+ for(unsigned i=0;i<100;i++){assert(command(4,0)==1);frame('R',30,10,1,1);}
+ assert(polar_align.state==5&&!dm_moves&&!axis_moves);
+ assert(command(3,0)==1&&control_mode.mode==0);
+ puts("PASS: observation phase can start with offline motors, receives live pixel error, no movement beyond15s, heartbeat and stop supported");
  puts("PASS: manual-only image servo, existing PHASE color command, no chassis actuation, pixel signs/limits, single step exactly once, loss/heartbeat/height/stale/limit cancellation");
 }
