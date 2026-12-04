@@ -648,7 +648,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -752,7 +752,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -1673,7 +1673,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -1777,7 +1777,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -2698,7 +2698,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -2802,7 +2802,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -3085,7 +3085,7 @@
       <TargetName>ZDT42_VISION</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
-      <pCCUsed>6210000::V6.21::ARMCLANG</pCCUsed>
+      <pCCUsed>6240000::V6.24::ARMCLANG</pCCUsed>
       <uAC6>1</uAC6>
       <TargetOption>
         <TargetCommonOption>
@@ -3654,7 +3654,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -3689,7 +3689,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -4541,7 +4541,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -4576,7 +4576,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -5497,7 +5497,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/dm4310.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -5601,7 +5601,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -7449,7 +7449,7 @@
                 </FileArmAds>
               </FileOption>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -7706,7 +7706,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
@@ -9554,7 +9554,7 @@
                 </FileArmAds>
               </FileOption>
             </File>
-<File>
+            <File>
               <FileName>robot_pose.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/robot_pose.c</FilePath>
@@ -9811,7 +9811,7 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/block_vision.c</FilePath>
             </File>
-<File>
+            <File>
               <FileName>vision_protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/vision_protocol.c</FilePath>
