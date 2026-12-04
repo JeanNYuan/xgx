@@ -102,7 +102,7 @@ class Proto(object):
 
     def error(self, error_px, flags):
         """0x22 ERROR:  i16(-320~320, = =) + flags u8
-        K230 PD  F407 
+        K230 PD  F407
         flags: bit0= bit1="""
         v = min(ERROR_PX_MAX, max(-ERROR_PX_MAX, int(error_px)))
         return self._frame(34, struct.pack('<hB', v, flags & 255))
@@ -142,7 +142,7 @@ class Proto(object):
         return out
 
 def ring_color_at(r, g, b):
-    """ RGB LAB  RGB 
+    """ RGB LAB  RGB
      'R'/'G'/'B'  None//"""
     mx = max(r, g, b)
     if mx < 90:
@@ -419,8 +419,8 @@ def update_threshold(img, layout):
             BLACK_GRAY_THRESHOLD = GRAY_THRESH
 
 def get_line_state(img, cam_w, cam_h, layout):
-    """ 
-     ROI error = line_x - 
+    """
+     ROI error = line_x -
      ROI/LINE_SPACE """
     sx = cam_w / BASE_WIDTH
     sy = cam_h / BASE_HEIGHT
