@@ -171,7 +171,7 @@ function received(frame){
  if(dmZeroSnapshot.safetyFault&&dmZeroSnapshot.safetyCount!==previousSafetyCount){const why=["","实际位置到达−5rad限位","实际运动方向反了","越过本次运动范围","运动中反馈中断","反馈角度跳变/绕圈","运动中电机失能或故障"][dmZeroSnapshot.safetyFault]||"未知保护";notify("云台保护已锁存："+why+"；检查线路和实际位置后复位。",true);}
  window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===36){try{gripperSnapshot=P.gripperTelemetry(frame.payload);lastGripperMs=performance.now();deviceStore.gripper(gripperSnapshot,lastGripperMs);window.XgxGripper?.render();refreshButtons();}catch(e){log(e.message);}return;}
- if(frame.kind===35){try{window.XgxGroups?.receive(frame.payload);}catch(e){log(e.message);}return;}
+ if(frame.kind===35){try{window.XgxGroups?.receive(frame.payload);}catch(e){log(e.message);}try{window.XgxVisionMonitor?.receive(frame.payload);}catch(e){log(e.message);}return;}
  if(frame.kind===34){try{servoSnapshot=P.servoTelemetry(frame.payload);lastServoMs=performance.now();deviceStore.servos(servoSnapshot,lastServoMs);renderServos();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===33&&(frame.payload.length===72||frame.payload.length===96)){
   const v=new DataView(frame.payload.buffer,frame.payload.byteOffset,frame.payload.byteLength);
@@ -199,8 +199,8 @@ function received(frame){
  }else if(frame.kind===32){
   try{
    const next=P.telemetry(frame.payload);
-   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);window.XgxGroups?.reset();rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复600，请重新读取");records=[];deviceStore.clear();deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
-   snapshot=next;lastTelemetry=performance.now();deviceStore.telemetry(next,lastTelemetry);records.push({...next,hostTime:lastTelemetry});if(records.length>6000)records.shift();
+   if(snapshot&&next.time<snapshot.time&&snapshot.time-next.time<0xf0000000){cancelDrive(false);window.XgxGroups?.reset();rejectPending("设备已复位");cancelAcceleration("设备已复位，加速度恢复600，请重新读取");records=[];deviceStore.clear();deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();window.XgxVisionMonitor?.reset();log("检测到 F407 复位，缓启动加速度恢复源码默认值");}
+   snapshot=next;lastTelemetry=performance.now();window.XgxVisionMonitor?.base(next);deviceStore.telemetry(next,lastTelemetry);records.push({...next,hostTime:lastTelemetry});if(records.length>6000)records.shift();
    render();refreshButtons();
   }catch(error){notify(error.message,true);log(error.message);}
  }
@@ -217,7 +217,7 @@ async function connect(){
   if(!("serial" in navigator))throw Error("请在桌面版 Chrome 或 Edge 中打开上位机");
   port=await navigator.serial.requestPort();await port.open({baudRate:115200,dataBits:8,stopBits:1,parity:"none",bufferSize:8192,flowControl:"none"});
   writer=port.writable.getWriter();reader=port.readable.getReader();
-  window.XgxGroups?.reset();snapshot=null;deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();records=[];deviceStore.clear();lastTelemetry=0;parser.buffer=new Uint8Array();closing=false;
+  window.XgxGroups?.reset();snapshot=null;deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();window.XgxVisionMonitor?.reset();records=[];deviceStore.clear();lastTelemetry=0;parser.buffer=new Uint8Array();closing=false;
   serialRxBytes=0;serialFrames=0;crcErrors=0;ackRetries=0;
   for(const id of ["serialRxBytes","serialFrames","crcErrors","ackRetries"])text(id,0);
   text("rawRx","—");text("ackLatency","—");
@@ -235,7 +235,7 @@ async function disconnect(){
  if(closing)return;closing=true;window.XgxAutoEnable?.cancel();
  await window.XgxControl?.beforeDisconnect();
  await window.XgxGroups?.beforeDisconnect();
- cancelDrive(false);rejectPending("串口已断开");cancelAcceleration("串口已断开，重新连接后读取设备值");deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();
+ cancelDrive(false);rejectPending("串口已断开");cancelAcceleration("串口已断开，重新连接后读取设备值");deviceConfig=null;servoSnapshot=null;lastServoMs=0;gripperSnapshot=null;lastGripperMs=0;dmZeroSnapshot=null;lastDmZeroMs=0;window.XgxDmZero?.reset();window.XgxAutoEnable?.cancel();poseSnapshot=null;lastPoseMs=0;window.XgxCoordinates?.reset();controlSnapshot=null;lastControlMs=0;window.XgxControl?.reset();window.XgxPolarAlign?.reset();window.XgxVisionMonitor?.reset();
  try{
   if(reader)await reader.cancel();
   if(readTask)await readTask;
