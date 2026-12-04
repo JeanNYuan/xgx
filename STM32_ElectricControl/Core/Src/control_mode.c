@@ -17,9 +17,15 @@ volatile uint32_t middle_watch_debug;
 #include "polar_align.h"
 #endif
 
-static uint32_t stage_started_ms, last_run_ms, frame_baseline;
-static uint32_t heartbeat_ms, session;
-static bool host_controlled;
+/* Automatic-flow lifetime is independent of the public telemetry layout. */
+typedef struct
+{
+    uint32_t stage_started_ms, last_run_ms, frame_baseline;
+    uint32_t heartbeat_ms, session;
+    bool host_controlled;
+} AutomaticFlow;
+
+static AutomaticFlow flow;
 
 static void Owner(uint32_t mode)
 {
@@ -32,7 +38,7 @@ static void Stage(AutoStage next)
 {
     control_mode.stage = (uint32_t)next;
     control_mode.wait_ms = 0U;
-    stage_started_ms = HAL_GetTick();
+    flow.stage_started_ms = HAL_GetTick();
 }
 
 void ControlMode_Release(void)
@@ -46,7 +52,7 @@ void ControlMode_Release(void)
     robot_can.vision_enabled = 0U;
     LineFollow_Pause();
     BlockVision_SetEnabled(false);
-    host_controlled = false;
+    flow.host_controlled = false;
     control_mode.original_route = 0U;
     Stage(AUTO_IDLE);
     middle_watch_debug = 0U;
@@ -56,7 +62,7 @@ void ControlMode_Release(void)
 void ControlMode_Init(void)
 {
     memset((void *)&control_mode, 0, sizeof(control_mode));
-    session = 0U;
+    flow.session = 0U;
     control_mode.approach_speed = ROBOT_APPROACH_MM_S;
     control_mode.cruise_speed = ROBOT_CRUISE_MM_S;
     ControlMode_Release();
@@ -68,7 +74,7 @@ void ControlMode_Claim(uint32_t owner)
     PolarAlign_Stop();
 #endif
     PickupCycle_Cancel();
-    host_controlled = false;
+    flow.host_controlled = false;
     control_mode.original_route = 0U;
     Owner(owner);
     Stage(AUTO_IDLE);
@@ -82,13 +88,13 @@ static void StartAuto(float approach, float cruise, bool from_host, bool origina
     control_mode.reason = 0U;
     control_mode.approach_speed = approach;
     control_mode.cruise_speed = cruise;
-    host_controlled = from_host;
-    heartbeat_ms = HAL_GetTick();
-    last_run_ms = heartbeat_ms - ROBOT_VISION_RETRY_MS;
-    frame_baseline = block_vision.frames;
-    if (++session == 0U)
-        session = 1U;
-    BlockVision_EnableMiddleWatch(session);
+    flow.host_controlled = from_host;
+    flow.heartbeat_ms = HAL_GetTick();
+    flow.last_run_ms = flow.heartbeat_ms - ROBOT_VISION_RETRY_MS;
+    flow.frame_baseline = block_vision.frames;
+    if (++flow.session == 0U)
+        flow.session = 1U;
+    BlockVision_EnableMiddleWatch(flow.session);
     LineFollow_SetSimulated(false);
     LineFollow_SetSession(0U);
     Owner(CONTROL_AUTO);
@@ -109,18 +115,18 @@ void ControlMode_StartBootAuto(void)
 
 int32_t ControlMode_Select(uint32_t mode, float speed, float cruise)
 {
-    if (mode == 3U)
+    if (mode == CONTROL_REQUEST_HEARTBEAT)
     {
         if (control_mode.mode != CONTROL_AUTO)
             return -22;
-        heartbeat_ms = HAL_GetTick();
+        flow.heartbeat_ms = HAL_GetTick();
         return 1;
     }
 #if defined(ROBOT_VISION_DEBUG_TARGET)
     if (mode == CONTROL_AUTO)
         return -31;
 #endif
-    bool original_route = mode == 4U;
+    bool original_route = mode == CONTROL_REQUEST_ORIGINAL_ROUTE;
     if (original_route)
         mode = CONTROL_AUTO;
     if (mode > CONTROL_AUTO)
@@ -167,7 +173,7 @@ static void Fail(uint32_t reason)
 
 static void WaitTime(uint32_t now, uint32_t duration)
 {
-    uint32_t elapsed = now - stage_started_ms;
+    uint32_t elapsed = now - flow.stage_started_ms;
     control_mode.wait_ms = elapsed < duration ? duration - elapsed : 0U;
 }
 
@@ -195,6 +201,87 @@ static void BeginMechanism(bool place)
         Fail(5U);
 }
 
+static void BeginRingSearch(void)
+{
+    BlockVision_EnableRingWatch(flow.session, 'R');
+    (void)LineFollow_SetSpeed(control_mode.cruise_speed);
+    LineFollow_Start();
+    robot_can.vision_enabled = 1U;
+    Stage(AUTO_FOLLOW_RING);
+}
+
+static void UpdateVisionWait(uint32_t now, uint8_t alignment)
+{
+    Chassis_Stop();
+    if (!control_mode.original_route)
+        PickupCycle_Update();
+    if (!control_mode.original_route && pickup_cycle.state == PICKUP_FAULT)
+    {
+        Fail(50U + pickup_cycle.fault);
+        return;
+    }
+    WaitTime(now, control_mode.original_route ? 5000U : ROBOT_BOOT_WAIT_MS);
+    if (!control_mode.original_route && pickup_cycle.wait_ms > control_mode.wait_ms)
+        control_mode.wait_ms = pickup_cycle.wait_ms;
+    if (control_mode.wait_ms == 0U &&
+        (control_mode.original_route || pickup_cycle.state == PICKUP_DONE))
+    {
+        if (now - flow.last_run_ms >= ROBOT_VISION_RETRY_MS)
+        {
+            flow.last_run_ms = now;
+            LineFollow_SendRun();
+        }
+        if (block_vision.frames - flow.frame_baseline >= ROBOT_VISION_READY_FRAMES &&
+            block_vision.vision_phase == 1U &&
+            now - block_vision.last_frame_ms < ROBOT_VISION_READY_MS && Chassis_IsReady())
+        {
+            /* This leg is a fixed body velocity, NOT line following. */
+            if (alignment == 0U)
+            {
+                const ChassisVelocity v = {control_mode.approach_speed, 0.0f, 0.0f};
+                if (Chassis_SetVelocity(&v))
+                    Stage(AUTO_APPROACH_BLOCK);
+            }
+            else
+            {
+                BlockVision_StartAlignment();
+                if (alignment == 1U)
+                    Stage(AUTO_ALIGN_BLOCK);
+                else
+                    BeginMechanism(false);
+            }
+        }
+    }
+}
+
+static void UpdateMechanism(uint32_t now)
+{
+    Chassis_Stop();
+    if (control_mode.original_route)
+    {
+        WaitTime(now, 5000U);
+        if (control_mode.wait_ms == 0U)
+        {
+            BeginRingSearch();
+        }
+        return;
+    }
+    PickupCycle_Update();
+    control_mode.wait_ms = pickup_cycle.wait_ms;
+    if (pickup_cycle.state == PICKUP_FAULT)
+    {
+        Fail(50U + pickup_cycle.fault);
+    }
+    else if (pickup_cycle.state == PICKUP_DONE && control_mode.stage == AUTO_PLACE_BLOCK)
+    {
+        Stage(AUTO_FINISHED);
+    }
+    else if (pickup_cycle.state == PICKUP_DONE)
+    {
+        BeginRingSearch();
+    }
+}
+
 void ControlMode_Update(void)
 {
     const uint32_t now = HAL_GetTick();
@@ -216,7 +303,7 @@ void ControlMode_Update(void)
         Fail(2U);
         return;
     }
-    if (host_controlled && now - heartbeat_ms >= ROBOT_HOST_TIMEOUT_MS)
+    if (flow.host_controlled && now - flow.heartbeat_ms >= ROBOT_HOST_TIMEOUT_MS)
     {
         Fail(1U);
         return;
@@ -228,7 +315,7 @@ void ControlMode_Update(void)
         Fail(3U);
         return;
     }
-    if (control_mode.stage == AUTO_FOLLOW_RING && now - stage_started_ms >= ROBOT_LINE_TIMEOUT_MS &&
+    if (control_mode.stage == AUTO_FOLLOW_RING && now - flow.stage_started_ms >= ROBOT_LINE_TIMEOUT_MS &&
         now - line_follow.last_frame_ms >= ROBOT_LINE_TIMEOUT_MS)
     {
         Fail(4U);
@@ -239,46 +326,7 @@ void ControlMode_Update(void)
     switch ((AutoStage)control_mode.stage)
     {
     case AUTO_WAIT_VISION:
-        Chassis_Stop();
-        if (!control_mode.original_route)
-            PickupCycle_Update();
-        if (!control_mode.original_route && pickup_cycle.state == PICKUP_FAULT)
-        {
-            Fail(50U + pickup_cycle.fault);
-            break;
-        }
-        WaitTime(now, control_mode.original_route ? 5000U : ROBOT_BOOT_WAIT_MS);
-        if (!control_mode.original_route && pickup_cycle.wait_ms > control_mode.wait_ms)
-            control_mode.wait_ms = pickup_cycle.wait_ms;
-        if (control_mode.wait_ms == 0U &&
-            (control_mode.original_route || pickup_cycle.state == PICKUP_DONE))
-        {
-            if (now - last_run_ms >= ROBOT_VISION_RETRY_MS)
-            {
-                last_run_ms = now;
-                LineFollow_SendRun();
-            }
-            if (block_vision.frames - frame_baseline >= ROBOT_VISION_READY_FRAMES &&
-                block_vision.vision_phase == 1U &&
-                now - block_vision.last_frame_ms < ROBOT_VISION_READY_MS && Chassis_IsReady())
-            {
-                /* This leg is a fixed body velocity, NOT line following. */
-                if (alignment == 0U)
-                {
-                    const ChassisVelocity v = {control_mode.approach_speed, 0.0f, 0.0f};
-                    if (Chassis_SetVelocity(&v))
-                        Stage(AUTO_APPROACH_BLOCK);
-                }
-                else
-                {
-                    BlockVision_StartAlignment();
-                    if (alignment == 1U)
-                        Stage(AUTO_ALIGN_BLOCK);
-                    else
-                        BeginMechanism(false);
-                }
-            }
-        }
+        UpdateVisionWait(now, alignment);
         break;
     case AUTO_APPROACH_BLOCK:
         if (alignment)
@@ -300,38 +348,7 @@ void ControlMode_Update(void)
         break;
     case AUTO_HOLD_BLOCK:
     case AUTO_PLACE_BLOCK:
-        Chassis_Stop();
-        if (control_mode.original_route)
-        {
-            WaitTime(now, 5000U);
-            if (control_mode.wait_ms == 0U)
-            {
-                BlockVision_EnableRingWatch(session, 'R');
-                (void)LineFollow_SetSpeed(control_mode.cruise_speed);
-                LineFollow_Start();
-                robot_can.vision_enabled = 1U;
-                Stage(AUTO_FOLLOW_RING);
-            }
-            break;
-        }
-        PickupCycle_Update();
-        control_mode.wait_ms = pickup_cycle.wait_ms;
-        if (pickup_cycle.state == PICKUP_FAULT)
-        {
-            Fail(50U + pickup_cycle.fault);
-        }
-        else if (pickup_cycle.state == PICKUP_DONE && control_mode.stage == AUTO_PLACE_BLOCK)
-        {
-            Stage(AUTO_FINISHED);
-        }
-        else if (pickup_cycle.state == PICKUP_DONE)
-        {
-            BlockVision_EnableRingWatch(session, 'R');
-            (void)LineFollow_SetSpeed(control_mode.cruise_speed);
-            LineFollow_Start();
-            robot_can.vision_enabled = 1U;
-            Stage(AUTO_FOLLOW_RING);
-        }
+        UpdateMechanism(now);
         break;
     case AUTO_FOLLOW_RING:
         if (alignment)

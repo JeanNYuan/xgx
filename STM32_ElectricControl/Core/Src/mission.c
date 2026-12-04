@@ -662,7 +662,7 @@ void Mission_Update(void)
             Mission_Stop(9);
     }
 }
-int8_t Mission_Command(uint8_t action, const uint8_t *p)
+int8_t Mission_Command(uint8_t action, const uint8_t p[32])
 {
     uint32_t now = HAL_GetTick();
     if (action == 27)

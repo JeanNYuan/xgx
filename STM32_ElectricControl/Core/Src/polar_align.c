@@ -67,7 +67,7 @@ static void Fault(uint32_t reason)
     polar_align.fault = reason;
     polar_align.state = 3U;
 }
-int32_t PolarAlign_Command(const uint8_t *p)
+int32_t PolarAlign_Command(const uint8_t p[32])
 {
     unsigned op = p[1];
     if (op == 0U)
@@ -307,7 +307,7 @@ void PolarAlign_Update(void)
     ++polar_align.moves;
 }
 #else
-int32_t PolarAlign_Command(const uint8_t *p)
+int32_t PolarAlign_Command(const uint8_t p[32])
 {
     (void)p;
     return -1;

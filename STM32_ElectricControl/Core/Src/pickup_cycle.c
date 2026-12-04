@@ -63,8 +63,13 @@ static const Step place_steps[] = {
     {HEIGHT, PICKUP_CARRY_PULSES, 1500, 0},
 };
 
-static uint32_t entered_ms, issued_ms, baseline, stable_since, reached_ms, enable_ms;
-static bool prepared, stable, waiting;
+typedef struct
+{
+    uint32_t entered_ms, issued_ms, baseline, stable_since, reached_ms, enable_ms;
+    bool prepared, stable, waiting;
+} StepExecution;
+
+static StepExecution execution;
 
 static bool Active(void)
 {
@@ -141,9 +146,9 @@ static bool Start(uint32_t state)
                          : state == PICKUP_STORE ? sizeof(store_steps) / sizeof(Step)
                                                  : sizeof(place_steps) / sizeof(Step);
     pickup_cycle.step = pickup_cycle.issued = pickup_cycle.fault = pickup_cycle.wait_ms = 0;
-    prepared = stable = waiting = false;
-    entered_ms = HAL_GetTick();
-    enable_ms = entered_ms - 500U;
+    execution.prepared = execution.stable = execution.waiting = false;
+    execution.entered_ms = HAL_GetTick();
+    execution.enable_ms = execution.entered_ms - 500U;
     return true;
 }
 bool PickupCycle_StartBootPose(void)
@@ -181,25 +186,25 @@ static float Target(const Step *s)
 }
 static bool Issue(const Step *s)
 {
-    issued_ms = HAL_GetTick();
+    execution.issued_ms = HAL_GetTick();
     switch (s->type)
     {
     case HEIGHT:
     case EXTENSION:
     case RING_EXTENSION:
-        baseline = zdt42_status[Axis(s) - 1U].received;
+        execution.baseline = zdt42_status[Axis(s) - 1U].received;
         return Zdt42_Request(ZDT42_MOVE_ABSOLUTE, Axis(s), s->speed, (int32_t)lroundf(Target(s)),
                              250);
     case GIMBAL:
     case RING_GIMBAL:
-        baseline = dm4310.received;
+        execution.baseline = dm4310.received;
         return Dm4310_SetPosition(Target(s), (float)s->speed);
     case TURNTABLE:
-        baseline = hiwonder_servo[0].received;
+        execution.baseline = hiwonder_servo[0].received;
         return HiwonderServo_Request(HIWONDER_MOVE, 7, (uint32_t)lroundf(s->target / 0.24f),
                                      s->duration) == 1;
     case GRIP:
-        baseline = gripper.completed;
+        execution.baseline = gripper.completed;
         return Gripper_Command(1, (uint32_t)s->target, s->duration) == 1;
     }
     return false;
@@ -221,13 +226,13 @@ static bool Reached(const Step *s)
             return false;
         }
         float degrees = Target(s) * (360.0f / PICKUP_PULSES_PER_REV);
-        arrived = axis->received != baseline && zdt42_results[Axis(s) - 1U] == ZDT42_RESULT_ACK &&
+        arrived = axis->received != execution.baseline && zdt42_results[Axis(s) - 1U] == ZDT42_RESULT_ACK &&
                   fabsf(axis->position_deg - degrees) <= 0.5f && abs(axis->speed_rpm) <= 1;
         break;
     }
     case GIMBAL:
     case RING_GIMBAL:
-        arrived = dm4310.received != baseline && fabsf(dm4310.position_rad - Target(s)) <= 0.02f &&
+        arrived = dm4310.received != execution.baseline && fabsf(dm4310.position_rad - Target(s)) <= 0.02f &&
                   fabsf(dm4310.velocity_rad_s) < 0.08f;
         break;
     case TURNTABLE:
@@ -236,27 +241,27 @@ static bool Reached(const Step *s)
             Fault(3);
             return false;
         }
-        arrived = hiwonder_servo[0].received != baseline &&
-                  now - hiwonder_servo[0].updated_ms[HIWONDER_POS] <= now - issued_ms &&
+        arrived = hiwonder_servo[0].received != execution.baseline &&
+                  now - hiwonder_servo[0].updated_ms[HIWONDER_POS] <= now - execution.issued_ms &&
                   fabsf(hiwonder_servo[0].position * 0.24f - s->target) <= 0.75f;
         break;
     case GRIP:
         /* SG90 has no feedback. Only the commanded PWM transition is confirmed. */
-        arrived = gripper.enabled && !gripper.moving && gripper.completed != baseline &&
+        arrived = gripper.enabled && !gripper.moving && gripper.completed != execution.baseline &&
                   gripper.pulse_us == (uint32_t)s->target;
         break;
     }
     if (!arrived)
     {
-        stable = false;
+        execution.stable = false;
         return false;
     }
-    if (!stable)
+    if (!execution.stable)
     {
-        stable = true;
-        stable_since = now;
+        execution.stable = true;
+        execution.stable_since = now;
     }
-    return now - stable_since >= 250U;
+    return now - execution.stable_since >= 250U;
 }
 void PickupCycle_Update(void)
 {
@@ -268,18 +273,18 @@ void PickupCycle_Update(void)
         return;
     }
     uint32_t now = HAL_GetTick();
-    if (!prepared)
+    if (!execution.prepared)
     {
-        if (now - entered_ms >= PICKUP_STEP_TIMEOUT_MS)
+        if (now - execution.entered_ms >= PICKUP_STEP_TIMEOUT_MS)
         {
             Fault(1);
             return;
         }
         if (!Ready())
         {
-            if (now - enable_ms >= 500U)
+            if (now - execution.enable_ms >= 500U)
             {
-                enable_ms = now;
+                execution.enable_ms = now;
                 for (unsigned id = 5; pickup_cycle.state != PICKUP_BOOT && id <= 6; ++id)
                     if (AxisFresh(id) && !(zdt42_status[id - 1U].motor_flags & 1U))
                         (void)Zdt42_Request(ZDT42_ENABLE, id, 0, 0, 0);
@@ -295,23 +300,23 @@ void PickupCycle_Update(void)
             }
             return;
         }
-        prepared = true;
-        entered_ms = now;
+        execution.prepared = true;
+        execution.entered_ms = now;
     }
     if (!Ready())
     {
         Fault(2);
         return;
     }
-    if (waiting)
+    if (execution.waiting)
     {
-        uint32_t elapsed = now - reached_ms;
+        uint32_t elapsed = now - execution.reached_ms;
         pickup_cycle.wait_ms = elapsed < PICKUP_STEP_GAP_MS ? PICKUP_STEP_GAP_MS - elapsed : 0U;
         if (pickup_cycle.wait_ms)
             return;
-        waiting = false;
+        execution.waiting = false;
         pickup_cycle.issued = 0;
-        stable = false;
+        execution.stable = false;
         if (++pickup_cycle.step == pickup_cycle.count)
         {
             if (pickup_cycle.state == PICKUP_STORE)
@@ -327,9 +332,9 @@ void PickupCycle_Update(void)
             }
             return;
         }
-        entered_ms = now;
+        execution.entered_ms = now;
     }
-    if (now - entered_ms >= PICKUP_STEP_TIMEOUT_MS)
+    if (now - execution.entered_ms >= PICKUP_STEP_TIMEOUT_MS)
     {
         Fault(5);
         return;
@@ -343,8 +348,8 @@ void PickupCycle_Update(void)
     }
     if (Reached(s))
     {
-        reached_ms = now;
-        waiting = true;
+        execution.reached_ms = now;
+        execution.waiting = true;
         pickup_cycle.wait_ms = PICKUP_STEP_GAP_MS;
     }
 }

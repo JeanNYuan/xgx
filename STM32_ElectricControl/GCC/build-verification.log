@@ -1,0 +1,216 @@
+test_non_ascii_command_cannot_be_silently_repaired (test_optimization.BlockReplayTests.test_non_ascii_command_cannot_be_silently_repaired) ... ok
+test_selection_ties_retain_first_detection (test_optimization.BlockReplayTests.test_selection_ties_retain_first_detection) ... ok
+test_sessions_and_samples_match_6000_frames (test_optimization.BlockReplayTests.test_sessions_and_samples_match_6000_frames) ... ok
+test_text_overflow_discards_entire_line_then_recovers (test_optimization.BlockReplayTests.test_text_overflow_discards_entire_line_then_recovers) ... ok
+test_acquisition_failures_release_resources_once (test_optimization.HardwareAdapterTests.test_acquisition_failures_release_resources_once) ... ok
+test_cleanup_continues_when_sensor_stop_fails (test_optimization.HardwareAdapterTests.test_cleanup_continues_when_sensor_stop_fails) ... ok
+test_headless_boot_keeps_channels_without_allocating_osd (test_optimization.HardwareAdapterTests.test_headless_boot_keeps_channels_without_allocating_osd) ... ok
+test_runtime_copy_policy_and_shutdown (test_optimization.HardwareAdapterTests.test_runtime_copy_policy_and_shutdown) ... ok
+test_binary_fragmentation_crc_and_noise (test_optimization.LineReplayTests.test_binary_fragmentation_crc_and_noise) ... ok
+test_calibration_preserved (test_optimization.LineReplayTests.test_calibration_preserved) ... ok
+test_interleaved_and_planar_have_identical_luminance (test_optimization.LineReplayTests.test_interleaved_and_planar_have_identical_luminance) ... ok
+test_jump_and_coast_boundary_replay_4000_frames (test_optimization.LineReplayTests.test_jump_and_coast_boundary_replay_4000_frames) ... ok
+test_ndarray_fallback_preserves_actual_headless_threshold (test_optimization.LineReplayTests.test_ndarray_fallback_preserves_actual_headless_threshold) ... ok
+test_otsu_caches_frame_dimensions (test_optimization.LineReplayTests.test_otsu_caches_frame_dimensions) ... ok
+test_packet_bytes_match_original_through_sequence_wrap (test_optimization.LineReplayTests.test_packet_bytes_match_original_through_sequence_wrap) ... ok
+test_planar_scan_otsu_and_tracking_match_uploaded_code (test_optimization.LineReplayTests.test_planar_scan_otsu_and_tracking_match_uploaded_code) ... ok
+test_ring_event_replay_and_retry_timing (test_optimization.LineReplayTests.test_ring_event_replay_and_retry_timing) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.406s
+
+OK
+>>>  #1 =R
+>>>  #1 =R
+>>>  #2 =R
+>>>  #2 =R
+>>>  #3 =B
+>>>  #3 =B
+test_ring_and_color_fallback_both_detect_target (__main__.DetectorTests.test_ring_and_color_fallback_both_detect_target) ... ok
+test_crc_pixel_frame_and_stop_keeps_streaming (__main__.LineTests.test_crc_pixel_frame_and_stop_keeps_streaming) ... ok
+test_every_runtime_python_file_parses (__main__.LineTests.test_every_runtime_python_file_parses) ... ok
+test_first_object_needs_five_frames (__main__.VisionTests.test_first_object_needs_five_frames) ... ok
+test_identity_survives_loss_without_stealing_next_block (__main__.VisionTests.test_identity_survives_loss_without_stealing_next_block) ... ok
+test_malformed_commands_leave_state_unchanged (__main__.VisionTests.test_malformed_commands_leave_state_unchanged) ... ok
+test_middle_restart_new_session_only (__main__.VisionTests.test_middle_restart_new_session_only) ... ok
+test_no_cached_target_on_lost_frame (__main__.VisionTests.test_no_cached_target_on_lost_frame) ... ok
+test_phase_retry_is_idempotent (__main__.VisionTests.test_phase_retry_is_idempotent) ... ok
+test_pickup_excludes_taken_and_keeps_identity (__main__.VisionTests.test_pickup_excludes_taken_and_keeps_identity) ... ok
+test_pickup_visible_offcenter_is_tracking (__main__.VisionTests.test_pickup_visible_offcenter_is_tracking) ... ok
+test_rect_and_wire_use_same_current_geometry (__main__.VisionTests.test_rect_and_wire_use_same_current_geometry) ... ok
+test_ring_first_visible_requests_stop_but_not_aligned (__main__.VisionTests.test_ring_first_visible_requests_stop_but_not_aligned) ... ok
+test_ring_phase_does_not_accept_other_color (__main__.VisionTests.test_ring_phase_does_not_accept_other_color) ... ok
+test_second_object_order_not_fixed_color (__main__.VisionTests.test_second_object_order_not_fixed_color) ... ok
+test_stop_never_freezes_or_resets_sensor (__main__.VisionTests.test_stop_never_freezes_or_resets_sensor) ... ok
+test_wire_exact_fields (__main__.VisionTests.test_wire_exact_fields) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.014s
+
+OK
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_MassErase':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:948:60: warning: unused parameter 'Banks' [-Wunused-parameter]
+  948 | static void FLASH_MassErase(uint8_t VoltageRange, uint32_t Banks)
+      |                                                   ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_EnableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1027:74: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1027 | static HAL_StatusTypeDef FLASH_OB_EnableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                 ~~~~~~~~~^~~~~
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c: In function 'FLASH_OB_DisableWRP':
+/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_flash_ex.c:1063:75: warning: unused parameter 'Banks' [-Wunused-parameter]
+ 1063 | static HAL_StatusTypeDef FLASH_OB_DisableWRP(uint32_t WRPSector, uint32_t Banks)
+      |                                                                  ~~~~~~~~~^~~~~
+Memory region         Used Size  Region Size  %age Used
+           FLASH:        7896 B         1 MB      0.75%
+             RAM:        5536 B       112 KB      4.83%
+   text	   data	    bss	    dec	    hex	filename
+   7780	    116	   5420	  13316	   3404	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/xiaogongxun/xiaogongxun.elf
+PASS xiaogongxun: 26 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/xiaogongxun/xiaogongxun.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:        7816 B         1 MB      0.75%
+             RAM:        5536 B       112 KB      4.83%
+   text	   data	    bss	    dec	    hex	filename
+   7700	    116	   5420	  13236	   33b4	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/CAN_TEST_16M/CAN_TEST_16M.elf
+PASS CAN_TEST_16M: 26 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/CAN_TEST_16M/CAN_TEST_16M.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:       11336 B         1 MB      1.08%
+             RAM:        6184 B       112 KB      5.39%
+   text	   data	    bss	    dec	    hex	filename
+  11188	    148	   6036	  17372	   43dc	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ZDT42_CAN1/ZDT42_CAN1.elf
+PASS ZDT42_CAN1: 26 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ZDT42_CAN1/ZDT42_CAN1.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:      100664 B         1 MB      9.60%
+             RAM:       21248 B       112 KB     18.53%
+   text	   data	    bss	    dec	    hex	filename
+  97740	   2868	  18380	 118988	  1d0cc	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ZDT42_VISION/ZDT42_VISION.elf
+PASS ZDT42_VISION: 43 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ZDT42_VISION/ZDT42_VISION.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:      100664 B         1 MB      9.60%
+             RAM:       21248 B       112 KB     18.53%
+   text	   data	    bss	    dec	    hex	filename
+  97740	   2868	  18380	 118988	  1d0cc	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_MISSION/ROBOT_MISSION.elf
+PASS ROBOT_MISSION: 43 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_MISSION/ROBOT_MISSION.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:       32564 B         1 MB      3.11%
+             RAM:       11920 B       112 KB     10.39%
+   text	   data	    bss	    dec	    hex	filename
+  31168	   1396	  10524	  43088	   a850	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_CAN/ROBOT_CAN.elf
+PASS ROBOT_CAN: 38 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_CAN/ROBOT_CAN.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:       42528 B         1 MB      4.06%
+             RAM:        8112 B       112 KB      7.07%
+   text	   data	    bss	    dec	    hex	filename
+  39980	   2492	   5620	  48092	   bbdc	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/SG90_TEST/SG90_TEST.elf
+PASS SG90_TEST: 22 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/SG90_TEST/SG90_TEST.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:       41080 B         1 MB      3.92%
+             RAM:        7960 B       112 KB      6.94%
+   text	   data	    bss	    dec	    hex	filename
+  38532	   2492	   5468	  46492	   b59c	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/UART4_TEST/UART4_TEST.elf
+PASS UART4_TEST: 19 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/UART4_TEST/UART4_TEST.elf
+Memory region         Used Size  Region Size  %age Used
+           FLASH:      103536 B         1 MB      9.87%
+             RAM:       21368 B       112 KB     18.63%
+   text	   data	    bss	    dec	    hex	filename
+ 100556	   2924	  18440	 121920	  1dc40	/workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_VISION_DEBUG/ROBOT_VISION_DEBUG.elf
+PASS ROBOT_VISION_DEBUG: 44 sources -> /workspace/scratch/e4679f0d279b/review/xgx/STM32_ElectricControl/GCC/build/ROBOT_VISION_DEBUG/ROBOT_VISION_DEBUG.elf
+PASS flow: 6439 identical trace lines; sha256=83500d54ceb7524f27239bc8345bf754aed4ed892170f0510931bd6291870f69
+PASS pickup: 943 identical trace lines; sha256=dfb858d1e1226dbd4eeeab0ed439fd16435524340a172e097b56028c02a5793a
+PASS: 150000 protocol replays, numeric overflow rejection, ring wrap/full/snapshot
+PASS: oversized frame suffix rejected, numeric/session overflow rejected, next line recovery, no manual-mode motion

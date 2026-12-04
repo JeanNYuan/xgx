@@ -1,4 +1,5 @@
 #include "block_vision.h"
+#include "uart_rx_buffer.h"
 #include "vision_protocol.h"
 #include "robot_config.h"
 #include "robot_pose.h"
@@ -34,9 +35,10 @@ volatile BlockVisionStatus block_vision;
 static AlignmentContext alignment;
 static UART_HandleTypeDef *vision_uart;
 static uint8_t rx_byte;
-static volatile uint8_t rx_ring[256], rx_head, rx_tail;
+static UartRxBuffer rx;
 static char text_line[96];
 static unsigned text_size;
+static bool discard_line;
 
 static bool Color(unsigned c)
 {
@@ -119,7 +121,8 @@ static void Configure(AlignmentMode mode, uint8_t phase, uint8_t color, bool mov
     alignment.errors_seen = block_vision.rx_errors;
     alignment.last_command_ms = HAL_GetTick() - ROBOT_VISION_RETRY_MS;
     text_size = 0;
-    rx_tail = rx_head;
+    discard_line = false;
+    UartRx_Discard(&rx);
     block_vision.aligned = 0U;
     block_vision.phase = 1U;
     block_vision.vision_phase = phase;
@@ -129,8 +132,9 @@ static void Configure(AlignmentMode mode, uint8_t phase, uint8_t color, bool mov
 void BlockVision_Init(UART_HandleTypeDef *uart)
 {
     vision_uart = uart;
-    rx_head = rx_tail = 0U;
+    UartRx_Reset(&rx);
     text_size = 0;
+    discard_line = false;
     memset(&alignment, 0, sizeof(alignment));
     memset((void *)&block_vision, 0, sizeof(block_vision));
     ArmReceive();
@@ -144,14 +148,8 @@ void BlockVision_RxCplt(UART_HandleTypeDef *uart)
         ++block_vision.rx_errors;
         return;
     }
-    uint8_t next = (uint8_t)(rx_head + 1U);
-    if (next == rx_tail)
+    if (!UartRx_Push(&rx, rx_byte))
         ++block_vision.rx_errors;
-    else
-    {
-        rx_ring[rx_head] = rx_byte;
-        rx_head = next;
-    }
     ArmReceive();
 }
 void BlockVision_UartError(UART_HandleTypeDef *uart)
@@ -219,29 +217,34 @@ static void ReceiveLines(void)
     if (alignment.errors_seen != block_vision.rx_errors)
     {
         alignment.errors_seen = block_vision.rx_errors;
-        rx_tail = rx_head;
+        UartRx_Discard(&rx);
         text_size = 0;
+        discard_line = false;
         alignment.stable_frames = 0U;
     }
-    const uint8_t end = rx_head;
-    while (rx_tail != end)
+    const uint8_t end = rx.head;
+    uint8_t b;
+    while (UartRx_PopUntil(&rx, end, &b))
     {
-        uint8_t b = rx_ring[rx_tail];
-        rx_tail = (uint8_t)(rx_tail + 1U);
         if (b == '\r' || b == '\n')
         {
-            if (text_size)
+            if (!discard_line && text_size)
             {
                 text_line[text_size] = 0;
                 ParseLine();
-                text_size = 0;
             }
+            text_size = 0U;
+            discard_line = false;
         }
+        else if (discard_line)
+            continue;
         else if (text_size + 1U < sizeof(text_line))
             text_line[text_size++] = (char)b;
         else
         {
-            text_size = 0;
+            /* A valid-looking suffix of an oversized line is not a new frame. */
+            text_size = 0U;
+            discard_line = true;
             ++block_vision.bad_frames;
         }
     }

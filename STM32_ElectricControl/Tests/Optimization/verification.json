@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-04",
+  "source": "uploaded xgx.zip actual source",
+  "python_original_tests": 17,
+  "python_optimization_tests": 17,
+  "block_replay_frames": 6000,
+  "line_filter_replay_frames": 4000,
+  "line_image_replay_frames": 250,
+  "protocol_replays": 150000,
+  "flow_trace_lines": 6439,
+  "pickup_trace_lines": 943,
+  "flow_trace_sha256": "83500d54ceb7524f27239bc8345bf754aed4ed892170f0510931bd6291870f69",
+  "pickup_trace_sha256": "dfb858d1e1226dbd4eeeab0ed439fd16435524340a172e097b56028c02a5793a",
+  "cross_build_targets": [
+    "xiaogongxun",
+    "CAN_TEST_16M",
+    "ZDT42_CAN1",
+    "ZDT42_VISION",
+    "ROBOT_MISSION",
+    "ROBOT_CAN",
+    "SG90_TEST",
+    "UART4_TEST",
+    "ROBOT_VISION_DEBUG"
+  ],
+  "sanitizers": [
+    "address",
+    "undefined"
+  ],
+  "leak_sanitizer": "disabled: container ptrace restriction",
+  "hardware_tested": false,
+  "keil_built": false,
+  "mission_flash_bytes": 100664,
+  "mission_ram_region_bytes": 21248,
+  "baseline_mission_flash_bytes": 100648,
+  "baseline_mission_ram_region_bytes": 21232,
+  "toolchain": "ARM GNU GCC 12.2.1 / binutils 2.40 / newlib 3.3"
+}

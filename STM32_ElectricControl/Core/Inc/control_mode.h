@@ -11,6 +11,13 @@ enum
     CONTROL_GROUP,
     CONTROL_ALIGN
 };
+/* Requests on the mode-selection command; values remain wire-compatible. */
+enum
+{
+    CONTROL_REQUEST_HEARTBEAT = 3,
+    CONTROL_REQUEST_ORIGINAL_ROUTE = 4
+};
+
 typedef enum
 {
     AUTO_IDLE = 0,
