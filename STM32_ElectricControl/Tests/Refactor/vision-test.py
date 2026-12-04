@@ -102,7 +102,7 @@ class DetectorTests(unittest.TestCase):
         class Image:
             def __init__(self,solid):self.solid=solid
             def find_blobs(self,*args,**kwargs):return ([Blob()] if self.solid else []) if 'roi' in kwargs else [Blob()]
-        g=load_functions(BLOCK/'main.py',{'detect_rings'},{'C':C})
+        g=load_functions(BLOCK/'vision_detection.py',{'detect_rings'},{'C':C})
         self.assertEqual(g['detect_rings'](Image(True),'R'),[('R',160,120,(140,100,40,40))])
         self.assertEqual(g['detect_rings'](Image(False),'R'),[('R',160,120,(140,100,40,40))])
 
@@ -137,7 +137,17 @@ class LineTests(unittest.TestCase):
            'HEADLESS':True,'SESSION':0,'UART_SEND_INTERVAL_MS':20,'DEBUG_LOG_ENABLE':False,
            'get_img_info':lambda img:(640,480,0),'update_threshold':lambda *args:None,
            'get_line_state':lambda *args:{'error':100,'place':0,'line_x':420}}
-        load_functions(ROOT/'K230/line_follow/app.py',{'crc8','Proto','run_refcar'},g)
+        sys.path.insert(0,str(ROOT/'K230/line_follow'))
+        import line_runtime as runtime
+        import line_protocol as protocol
+        import ring_telemetry
+        class Tracker:
+            threshold=50
+            def update(self,*args):return {'error':100,'place':0,'line_x':420}
+        runtime.time=time;runtime.os=g['os']
+        runtime.LineTracker=Tracker
+        runtime.get_img_info=g['get_img_info']
+        g.update({'run_refcar':runtime.run_refcar,'Proto':protocol.Proto,'crc8':protocol.crc8})
         uart=UART()
         with self.assertRaises(StopIteration):g['run_refcar'](Pipeline(),uart,g['Proto']())
         self.assertEqual(len(uart.output),3)
@@ -145,7 +155,10 @@ class LineTests(unittest.TestCase):
             self.assertEqual(frame[:4],b'\xaa\x55\x03\x22');self.assertEqual(frame[5:8],b'\x64\x00\x00')
             self.assertEqual(frame[-1],g['crc8'](frame[2:-1]))
     def test_every_runtime_python_file_parses(self):
-        for relative in ('block_detect/main.py','block_detect/vision_logic.py','block_detect/vision_config.py','line_follow/app.py'):
+        for relative in ('block_detect/main.py','block_detect/vision_logic.py','block_detect/vision_config.py',
+                         'block_detect/vision_detection.py','block_detect/vision_transport.py',
+                         'line_follow/app.py','line_follow/line_logic.py','line_follow/line_runtime.py',
+                         'line_follow/line_protocol.py','line_follow/ring_telemetry.py'):
             ast.parse((ROOT/'K230'/relative).read_text(encoding='utf-8-sig'))
 
 if __name__=='__main__':unittest.main(verbosity=2)

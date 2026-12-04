@@ -1,4 +1,5 @@
 """Bounded SD diagnostics; logging failures must not stop perception."""
+
 import os
 import time
 
@@ -22,14 +23,36 @@ class VisionLog:
 
     def sample(self, session, detections, sample, sent):
         now = time.ticks_ms()
-        key = (session.session, session.phase, session.mode, session.middle.count,
-               session.middle.color, sample.color, sample.state, sample.aligned)
+        key = (
+            session.session,
+            session.phase,
+            session.mode,
+            session.middle.count,
+            session.middle.color,
+            sample.color,
+            sample.state,
+            sample.aligned,
+        )
         if key != self.last_key or time.ticks_diff(now, self.last_sample) >= 250:
-            self.event("SAMPLE", "sid=%d phase=%d mode=%s target=%s seen=%d lock=%s detections=%r dx=%d dy=%d deg=%d aligned=%d state=%d tx=%r" %
-                       (session.session, session.phase, session.mode, session.target,
-                        session.middle.count, session.middle.color, detections,
-                        sample.dx, sample.dy, sample.deg, int(sample.aligned),
-                        sample.state, sent))
+            self.event(
+                "SAMPLE",
+                "sid=%d phase=%d mode=%s target=%s seen=%d lock=%s detections=%r dx=%d dy=%d deg=%d aligned=%d state=%d tx=%r"
+                % (
+                    session.session,
+                    session.phase,
+                    session.mode,
+                    session.target,
+                    session.middle.count,
+                    session.middle.color,
+                    detections,
+                    sample.dx,
+                    sample.dy,
+                    sample.deg,
+                    int(sample.aligned),
+                    sample.state,
+                    sent,
+                ),
+            )
             self.last_key = key
             self.last_sample = now
         self.flush()
