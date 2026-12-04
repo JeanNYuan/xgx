@@ -12,7 +12,7 @@ function render(){
  for(const k of ["moveDmWorld","applyWorldConfig","calibrate5","calibrate6"])id(k).disabled=!ready||!manual||actionBusy||!!pending;
  if(ready&&snapshot.dm.state!==0)id("applyWorldConfig").disabled=true;
  text("worldActual",ready&&(s.flags&1)?s.theta.toFixed(2)+"°":"—");
- text("worldConfigRead",ready?(s.valid?"":"基准失效，请重新标定。")+"DM "+s.reference.toFixed(4)+" rad = 世界 "+s.angle.toFixed(2)+"°；控制值增大为"+(s.direction===1?"逆时针":"顺时针")+"；目标范围 −5～−1 rad":"等待支持坐标的新固件");
+ text("worldConfigRead",ready?(s.valid?"":"基准失效，请重新标定。")+"DM "+s.reference.toFixed(4)+" rad = 世界 "+s.angle.toFixed(2)+"°；控制值增大为"+(s.direction===1?"逆时针":"顺时针")+"；已解除−5～−1rad限位；当前编码范围±12.5 rad":"等待支持坐标的新固件");
  text("polarR",ready&&(s.flags&2)?s.radius.toFixed(2)+" mm":"未标定 / 无新反馈");
  text("polarZ",ready&&(s.flags&4)?s.height.toFixed(2)+" mm":"未标定 / 无新反馈");
  text("polarXY",ready&&(s.flags&3)===3?"x前 "+s.x.toFixed(2)+" mm，y左 "+s.y.toFixed(2)+" mm":"r标定后显示抓取点x/y");

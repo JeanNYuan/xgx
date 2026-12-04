@@ -13,7 +13,7 @@ volatile HiwonderServoStatus hiwonder_servo[2];
 #include "robot_pose.c"
 static bool world_valid=true;
 static int32_t last_pulses;static uint8_t last_axis;static float last_dm;
-bool Dm4310_WorldToPosition(float a,float*out){if(!world_valid||!isfinite(a)||!out)return false;float delta=fmodf(a-180,360)*0.0174532925199433f;for(int k=-4;k<=4;k++){float q=-3.14f+delta+k*6.283185307179586f;if(Dm4310_PositionAllowed(q)){*out=q;return true;}}return false;}
+bool Dm4310_WorldToPosition(float a,float*out){if(!world_valid||!isfinite(a)||!out)return false;float delta=fmodf(a-180,360)*0.0174532925199433f;for(int j=0;j<9;j++){int k=j==0?0:j%2?(j+1)/2:-j/2;float q=-3.14f+delta+k*6.283185307179586f;if(Dm4310_PositionAllowed(q)){*out=q;return true;}}return false;}
 float Dm4310_WorldDegrees(float q){return fmodf(180+(q+3.14f)*57.295779513f+720,360);}
 volatile DmWorldConfig dm_world={-3.14f,180,1,1,1};
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef*u,const uint8_t*p,uint16_t n,uint32_t t){(void)u;(void)p;(void)n;(void)t;return HAL_OK;}
@@ -51,7 +51,7 @@ int main(int argc,char**argv){
  StepExecution test_execution={0};
  /* Actual mission runner + actual robot_pose conversion: coordinate wire steps. */
  uint8_t w[32]={27,0,0,6};float a=180,v=1;memcpy(w+8,&a,4);memcpy(w+12,&v,4);put(w+20,5000);
- assert(ValidStep(w));a=0;memcpy(w+8,&a,4);assert(!ValidStep(w));a=180;memcpy(w+8,&a,4);world_valid=false;assert(!ValidStep(w));world_valid=true;
+ assert(ValidStep(w));a=NAN;memcpy(w+8,&a,4);assert(!ValidStep(w));a=180;memcpy(w+8,&a,4);world_valid=false;assert(!ValidStep(w));world_valid=true;
  dm4310.online=1;dm4310.state=1;dm4310.updated_ms=tick;dm4310.received=1;mission.mode=MISSION_INJECT_HARDWARE;mission.state=MISSION_TEST_GROUP;
  assert(Issue(w,&test_execution)&&fabsf(last_dm+3.14f)<1e-5f);dm4310.position_rad=-3.14f;assert(!Reached(w,&test_execution));dm4310.received++;assert(!Reached(w,&test_execution));tick+=251;dm4310.updated_ms=tick;assert(Reached(w,&test_execution));
  groups[0].count=1;groups[0].ready=true;memcpy(groups[0].raw[0],w,32);Mission_InvalidateGimbalGroups();assert(!groups[0].ready);

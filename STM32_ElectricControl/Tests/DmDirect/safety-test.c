@@ -40,19 +40,22 @@ static void walk(float goal,float speed){
 }
 int main(void){
  start(-1.63f);walk(-4.2f,5.0f);walk(-1.63f,5.0f);
- assert(!Dm4310_SetPosition(1,1)&&!Dm4310_SetPosition(-5.1f,1));
+ assert(!Dm4310_SetPosition(12.6f,1)&&!Dm4310_SetPosition(-12.6f,1));
+ start(-2);walk(1,5);start(-5.5f);assert(Dm4310_Enable());walk(-7,.5f);
  start(-4.2f);assert(Dm4310_SetPosition(-1.63f,1));Dm4310_Poll();
  tick+=20;feed(1,-4.05f,0);tick+=20;feed(1,-4.20f,0);
  assert(dm4310.safety_fault==2&&!streaming&&disable_frames);
  uint32_t before=position_frames;assert(!Dm4310_Enable()&&!Dm4310_SetPosition(-2,1)&&!Dm4310_Hold());
  tick+=20;feed(0,-4.2f,0);assert(position_frames==before);
- start(-4.9f);assert(Dm4310_SetPosition(-5,1));tick+=20;feed(1,-5.01f,0);
- assert(dm4310.safety_fault==1&&!streaming);
+ start(-4.9f);assert(Dm4310_SetPosition(-5.5f,1));tick+=20;feed(1,-5.01f,0);
+ assert(!dm4310.safety_fault&&streaming);
  start(-4.2f);assert(Dm4310_SetPosition(-1.63f,1));tick+=20;feed(1,2.08f,0);
  assert(dm4310.safety_fault==5&&!streaming);
  start(-2);assert(Dm4310_SetPosition(-3,1));tick+=151;Dm4310_Poll();
  assert(dm4310.safety_fault==4&&!streaming);
  before=position_frames;tick+=20;feed(1,-2,0);assert(position_frames==before);
  start(0);walk(-1.63f,.5f); /* Initial zero can enter the negative working interval. */
- puts("PASS: monotonic -1.63 -> -4.2 -> -1.63, direct final target and unchanged 5rad/s speed, wrong-direction/lower-limit/jump/stale latching, no auto replay, zero-start route");
+ float world_q;assert(Dm4310_WorldToPosition(180,&world_q)&&fabsf(world_q+3.14f)<.0001f);
+ assert(Dm4310_WorldToPosition(0,&world_q)&&fabsf(world_q-(-3.14f-3.14159265f))<.0001f);
+ puts("PASS: positive rad, crossing old -5 boundary, enable below -5, calibrated-turn world mapping, monotonic -1.63 -> -4.2 -> -1.63, direct final target and unchanged 5rad/s speed, wrong-direction/jump/stale latching, no auto replay, zero-start route");
 }

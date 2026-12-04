@@ -18,7 +18,7 @@ function command(seq,action,args={}){
    v.setUint16(2,args.durationMs,true);v.setUint32(8,args.servoPosition,true);
   }
  }
- if(action===6&&(!dmPositionAllowed(a.position)||a.velocity<=0))throw Error("云台目标必须在−5～−1 rad，速度须大于0");
+ if(action===6&&(!dmPositionAllowed(a.position)||a.velocity<=0))throw Error("云台目标必须在−12.5～12.5 rad，速度须大于0");
  if(action===33&&(a.velocity<=0))throw Error("云台速度须大于0");
  if(action===34&&(Math.abs(a.position)>12.5||![-1,1].includes(a.vx)))throw Error("世界角度标定无效");
  if(action===35&&(![5,6].includes(a.address)||a.pulses<=0||!a.position||(a.address===6&&a.velocity<0)))throw Error("直线轴标定无效");
@@ -83,13 +83,13 @@ function dmZeroTelemetry(payload){
  if(payload.length!==32)throw Error("云台零点状态长度无效");const v=new DataView(payload.buffer,payload.byteOffset,payload.byteLength),u=i=>v.getUint32(i*4,true);if(u(0)!==1)throw Error("云台零点状态版本无效");return {time:u(1),state:u(2),count:u(3),requests:u(4),sent:u(5),safetyFault:u(6),safetyCount:u(7)};
 }
 function controlTelemetry(p){if(p.length!==48)throw Error("控制模式状态长度无效");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true);if(u(0)!==1)throw Error("控制模式状态版本无效");return{time:u(4),mode:u(8),stage:u(12),revision:u(16),reason:u(20),approach:v.getFloat32(24,true),cruise:v.getFloat32(28,true),wait:u(32),lineFrames:u(36),blockFrames:u(40),routeSupported:!!(u(44)&2),originalRoute:!!(u(44)&4),step:(u(44)>>>8)&255,steps:(u(44)>>>16)&255,cycle:u(44)>>>24};}
-function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-5&&q<=-1;}
+function dmPositionAllowed(q){return Number.isFinite(q)&&q>=-12.5&&q<=12.5;}
 function wrapDegrees(a){return ((a%360)+360)%360;}
 function motorToWorld(q,c={reference:-3.14,angle:180,direction:1}){return wrapDegrees(c.angle+(q-c.reference)*c.direction*180/Math.PI);}
 function worldToPosition(degrees,c={reference:-3.14,angle:180,direction:1}){
  if(c.valid===false)throw Error("设零后世界角度基准失效，请重新标定");if(!Number.isFinite(degrees))throw Error("世界角度必须为有效数字");const delta=((degrees-c.angle)%360)*Math.PI/180;
- for(let k=-4;k<=4;k++){const q=c.reference+c.direction*(delta+k*2*Math.PI);if(q>=-5-1e-6&&q<=-1+1e-6)return Math.max(-5,Math.min(-1,q));}
- throw Error("该世界角度超出DM当前可达范围（−5～−1 rad）");
+ for(const k of [0,1,-1,2,-2,3,-3,4,-4]){const q=c.reference+c.direction*(delta+k*2*Math.PI);if(q>=-12.5-1e-6&&q<=12.5+1e-6)return Math.max(-12.5,Math.min(12.5,q));}
+ throw Error("该世界角度超出DM当前可达范围（−12.5～12.5 rad）");
 }
 function poseTelemetry(p){if(p.length!==104)throw Error("圆柱坐标状态长度错误");const v=new DataView(p.buffer,p.byteOffset,p.byteLength),u=o=>v.getUint32(o,true),f=o=>v.getFloat32(o,true);if(u(0)!==1)throw Error("圆柱坐标状态版本错误");return{time:u(4),revision:u(8),flags:u(12),valid:!!(u(12)&256),reference:f(16),angle:f(20),direction:f(24),min:f(28),max:f(32),theta:f(36),radius:f(40),height:f(44),x:f(48),y:f(52),axes:[0,1].map(i=>{const o=56+24*i;return{calibrated:!!u(o),ppr:u(o+4),scale:f(o+8),value:f(o+12),degrees:f(o+16)};})};}
 const api={dmPositionAllowed,wrapDegrees,motorToWorld,worldToPosition,poseTelemetry,controlTelemetry,dmZeroTelemetry,crc16,frame,command,Parser,telemetry,servoTelemetry,gripperTelemetry};root.RobotProtocol=api;if(typeof module!=="undefined")module.exports=api;

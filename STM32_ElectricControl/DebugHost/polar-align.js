@@ -8,7 +8,7 @@ panel.innerHTML=`<h3>视觉对准调试 · 云台＋6号伸缩</h3>
 <div class="actions"><button id="paEnter" class="primary">进入手动调试 · 停车</button><button id="paStop" class="danger">停止机构并保持</button></div>
 <p id="paStatus" class="hint" role="status">等待ROBOT_VISION_DEBUG调试固件回读。</p>
 <details open><summary>① 粗定位：每个轴分别操作</summary>
-<div class="field-row"><label>云台目标 rad<input id="paCoarseQ" type="number" value="-1.63" min="-5" max="-1" step="0.01"></label><label>速度上限 rad/s<input id="paSpeedQ" type="number" value="0.3" min="0.01" step="0.1"></label></div>
+<div class="field-row"><label>云台目标 rad<input id="paCoarseQ" type="number" value="-1.63" min="-12.5" max="12.5" step="0.01"></label><label>速度上限 rad/s<input id="paSpeedQ" type="number" value="0.3" min="0.01" step="0.1"></label></div>
 <button id="paMoveQ">云台到该位置</button>
 <div class="field-row"><label>6号绝对脉冲<input id="paCoarseP" type="number" value="0" step="100"></label><label>5号观察高度 · 绝对脉冲<input id="paHeight" type="number" value="2000" step="100"></label></div>
 <div class="actions"><button id="paMoveP">移动6号伸缩</button><button id="paMoveHeight">设置5号观察高度</button></div>

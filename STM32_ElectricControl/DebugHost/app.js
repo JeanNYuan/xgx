@@ -148,7 +148,7 @@ async function act(action,args={}){
  if(exclusive&&actionBusy){notify("上一条机构命令正在等待应答，请稍候",true);return;}
  if(exclusive){actionBusy=true;refreshButtons();}
  try{
-  if(action===6&&!P.dmPositionAllowed(args.position))throw Error("DM目标必须在−5～−1 rad；未发送使能或运动指令");
+  if(action===6&&!P.dmPositionAllowed(args.position))throw Error("DM目标必须在−12.5～12.5 rad；未发送使能或运动指令");
   if(action===33){if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("坐标参数回读过期");P.worldToPosition(args.position,poseSnapshot);}
   if([1,2,3,4,5,6,7,16,17,18,19,20,21,22,23,25,29,30,33,34].includes(action)){
    cancelDrive(true);
@@ -177,7 +177,7 @@ function received(frame){
  if(frame.kind===39){try{controlSnapshot=P.controlTelemetry(frame.payload);lastControlMs=performance.now();window.XgxControl?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===41){try{window.XgxPolarAlign?.receive(frame.payload);}catch(e){log(e.message);}return;}
  if(frame.kind===37){try{const previousSafetyCount=dmZeroSnapshot?.safetyCount;dmZeroSnapshot=P.dmZeroTelemetry(frame.payload);lastDmZeroMs=performance.now();
- if(dmZeroSnapshot.safetyFault&&dmZeroSnapshot.safetyCount!==previousSafetyCount){const why=["","实际位置到达−5rad限位","实际运动方向反了","越过本次运动范围","运动中反馈中断","反馈角度跳变/绕圈","运动中电机失能或故障"][dmZeroSnapshot.safetyFault]||"未知保护";notify("云台保护已锁存："+why+"；检查线路和实际位置后复位。",true);}
+ if(dmZeroSnapshot.safetyFault&&dmZeroSnapshot.safetyCount!==previousSafetyCount){const why=["","反馈位置无效或超出当前±12.5rad编码范围","实际运动方向反了","越过本次运动范围","运动中反馈中断","反馈角度跳变/绕圈","运动中电机失能或故障"][dmZeroSnapshot.safetyFault]||"未知保护";notify("云台保护已锁存："+why+"；检查线路和实际位置后复位。",true);}
  window.XgxDmZero?.receive();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===36){try{gripperSnapshot=P.gripperTelemetry(frame.payload);lastGripperMs=performance.now();deviceStore.gripper(gripperSnapshot,lastGripperMs);window.XgxGripper?.render();refreshButtons();}catch(e){log(e.message);}return;}
  if(frame.kind===42){try{window.XgxVisionMonitor?.receiveLine(frame.payload);}catch(e){log(e.message);}return;}

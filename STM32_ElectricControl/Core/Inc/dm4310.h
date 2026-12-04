@@ -4,8 +4,9 @@
 #include "stm32f4xx_hal.h"
 
 /* dmBots/motor-sdk protocol. POS_VEL uses rad and positive rad/s limit. */
-#define DM4310_MIN_RAD (-5.0f)
-#define DM4310_MAX_RAD (-1.0f)
+/* No chassis-specific angle window. Match the current feedback encoding. */
+#define DM4310_MIN_RAD (-12.5f)
+#define DM4310_MAX_RAD (12.5f)
 static inline bool Dm4310_PositionAllowed(float q)
 {
     return q >= DM4310_MIN_RAD && q <= DM4310_MAX_RAD;

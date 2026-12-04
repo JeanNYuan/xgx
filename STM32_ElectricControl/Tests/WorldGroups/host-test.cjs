@@ -21,5 +21,11 @@ const confirmCode=source.slice(source.indexOf('function confirmStepZero('),sourc
 let allowed=true,saved=0;Object.assign(sandbox,{locked:()=>false,fresh:()=>true,window:{XgxDmZero:{canConfirm:()=>allowed}},M,index:()=>0,profile,changed:()=>saved++,build:()=>{},notify:()=>{}});vm.runInContext(confirmCode,sandbox);
 const pendingZero={type:2,target:-1.6,speed:5,needsZeroTeach:true};sandbox.confirmStepZero(pendingZero);assert.equal(pendingZero.target,-1.6);assert(!pendingZero.needsZeroTeach);assert.equal(saved,1);
 allowed=false;const unsettled={...pendingZero,needsZeroTeach:true};assert.throws(()=>sandbox.confirmStepZero(unsettled));assert(unsettled.needsZeroTeach);
-allowed=true;assert.throws(()=>sandbox.confirmStepZero({...pendingZero,target:0,needsZeroTeach:true}));
+allowed=true;assert.throws(()=>sandbox.confirmStepZero({...pendingZero,target:13,needsZeroTeach:true}));
 console.log('PASS: batch command scope, batch range from middle member, explicit same-value zero confirmation persists only after validation');
+
+const P=require('../../DebugHost/protocol.js');
+for(const q of [-12.5,-7,-5,0,1,12.5]){assert(P.dmPositionAllowed(q));assert.doesNotThrow(()=>M.step(0,0,{type:2,target:q,speed:5},profile));assert.doesNotThrow(()=>P.command(1,6,{position:q,velocity:5}));}
+for(const q of [-12.6,12.6,NaN,Infinity]){assert(!P.dmPositionAllowed(q));assert.throws(()=>M.step(0,0,{type:2,target:q,speed:5},profile));}
+assert(Math.abs(P.worldToPosition(180)+3.14)<1e-5);assert(Math.abs(P.worldToPosition(0)-(-3.14-Math.PI))<1e-5);
+console.log('PASS: manual/action-group positive and negative rad beyond old window, encoding boundary validation, world conversion avoids added turns');

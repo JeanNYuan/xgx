@@ -136,7 +136,7 @@ function teach(s){
  if(!fresh()||locked())throw Error("请连接设备并先停止动作组");
  const id=[1,7].includes(s.type)?String(s.device-1):[2,6].includes(s.type)?"dm":s.type===5?"gripper":"servo"+s.device,view=deviceStore.view(id,performance.now(),!!writer);
  if(!view.online||!Number.isFinite(s.type===5?view.values.pulse:view.values.position))throw Error("该设备的位置反馈过期或离线");
- if([2,6].includes(s.type)&&!P.dmPositionAllowed(view.values.position))throw Error("当前位置超出−5～−1 rad，不能示教为运动目标");
+ if([2,6].includes(s.type)&&!P.dmPositionAllowed(view.values.position))throw Error("当前位置超出−12.5～12.5 rad，不能示教为运动目标");
  if([6,7].includes(s.type)){
   if(!poseSnapshot||performance.now()-lastPoseMs>=1500)throw Error("坐标反馈过期");
   if(s.type===6){if(!(poseSnapshot.flags&1))throw Error("世界角度基准失效或反馈过期");s.target=Number(poseSnapshot.theta.toFixed(5));}
@@ -165,7 +165,7 @@ function build(){
   if(i){const merge=el("button",s.parallel?"拆开 · 等上一步完成":"合并到上一步 · 同时启动");merge.onclick=()=>{s.parallel=!s.parallel;try{M.batches(list.steps);}catch(e){s.parallel=!s.parallel;notify(e.message,true);return;}changed();build();};card.appendChild(merge);}
   card.appendChild(fields);
   if([1,7].includes(s.type)||s.type===3){const label=el("label","设备"),device=el("select");for(const id of [1,7].includes(s.type)?[5,6]:s.device===8?[7,8]:[7]){const o=el("option",id+(id===7?" · 转盘":id===8?" · 已退役夹爪，请改SG90步骤":s.type===7?(id===5?" · 高度z":" · 半径r"):" · 龙门架"));o.value=id;device.appendChild(o);}device.value=s.device;device.onchange=()=>{s.device=Number(device.value);s.target=null;s.timedGrip=false;changed();build();};label.appendChild(device);fields.appendChild(label);}
-  if([1,2,3,5,6,7].includes(s.type))field(fields,s.type===6?"世界角度 θ °":s.type===7?(s.device===5?"目标高度 z mm":"目标半径 r mm"):s.type===1?"目标绝对脉冲":s.type===2?"目标位置 rad":s.type===5?"SG90脉宽 μs":"目标角度 °",s.target,v=>{s.target=v;if([2,6].includes(s.type)){delete s.needsZeroTeach;build();}},{min:s.type===6||s.type===7&&s.device===6?0:s.type===5?500:s.type===3?0:s.type===2?-5:undefined,max:s.type===6?359.99999:s.type===5?2500:s.type===3?240:s.type===2?-1:undefined,step:[1,5].includes(s.type)?1:"any"});
+  if([1,2,3,5,6,7].includes(s.type))field(fields,s.type===6?"世界角度 θ °":s.type===7?(s.device===5?"目标高度 z mm":"目标半径 r mm"):s.type===1?"目标绝对脉冲":s.type===2?"目标位置 rad":s.type===5?"SG90脉宽 μs":"目标角度 °",s.target,v=>{s.target=v;if([2,6].includes(s.type)){delete s.needsZeroTeach;build();}},{min:s.type===6||s.type===7&&s.device===6?0:s.type===5?500:s.type===3?0:s.type===2?-12.5:undefined,max:s.type===6?359.99999:s.type===5?2500:s.type===3?240:s.type===2?12.5:undefined,step:[1,5].includes(s.type)?1:"any"});
   if([1,2,6,7].includes(s.type))field(fields,[1,7].includes(s.type)?"速度 RPM":"速度上限 rad/s",s.speed,v=>s.speed=v,{min:[1,7].includes(s.type)?1:0});
   if(s.type===2)card.appendChild(el("p","直接按目标位置和速度上限执行，按实际反馈判断到位。","hint"));
   if([1,7].includes(s.type))field(fields,"加速度档位",s.acc,v=>s.acc=v,{min:0,max:255,step:1});
