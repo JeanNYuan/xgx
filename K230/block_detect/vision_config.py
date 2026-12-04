@@ -4,8 +4,8 @@ Do not tune the line camera or motor signs here. All offsets are measured in
 this camera's pixels; Y_SIGN corrects the extension-axis direction once.
 """
 WIDTH, HEIGHT = 320, 240
-# Optical aim point: 20 pixels below the image midpoint, shared by control and overlay.
-CENTER_X, CENTER_Y = 160, 140
+# Optical aim point: 30 pixels below the image midpoint, shared by control and overlay.
+CENTER_X, CENTER_Y = 160, 150
 FOCAL_PX = 260.0
 Y_SIGN = -1
 LAB_TH = {

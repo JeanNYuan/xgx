@@ -22,7 +22,7 @@ panel.innerHTML=`<h3>视觉对准调试 · 云台＋6号伸缩</h3>
 <p id="paParams" class="hint">等待设备参数</p></details>
 <canvas id="paChart" width="640" height="220" style="display:block;width:100%;height:180px;background:#0b121d;border:1px solid #263346;border-radius:8px;margin-top:14px" aria-label="最近30秒视觉偏差，青色dx，黄色dy"></canvas>
 <p id="paImage" class="hint">等待画面偏差；青色dx，黄色dy，目标为0。</p>
-<p class="hint">当前准星(160,140)。最多微调15秒、累计约20°和1000脉冲；超过后停止，请重新粗定位。丢失目标停止运动；视觉断流500ms或网页心跳断开2秒退出。云台防绕线保护始终有效。</p>`;
+<p class="hint">当前准星(160,150)。最多微调15秒、累计约20°和1000脉冲；超过后停止，请重新粗定位。丢失目标停止运动；视觉断流500ms或网页心跳断开2秒退出。云台防绕线保护始终有效。</p>`;
 el("gimbal").parentElement.appendChild(panel);
 const tab=document.createElement("button");tab.dataset.tab="visionAlign";tab.textContent="视觉调试";el("tabs").appendChild(tab);
 tab.onclick=()=>{cancelDrive(true);for(const node of document.querySelectorAll("[data-tab],.tab"))node.classList.toggle("active",node===tab||node===panel);draw();};
