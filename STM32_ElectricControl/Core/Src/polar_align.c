@@ -1,5 +1,3 @@
-/* RESERVED: not in the Keil source list, main loop, command dispatcher or HTML entry.
- * Enable only after the user requests integration and physical sign checks. */
 /* Camera rotates and extends with the arm. Align in image coordinates;
  * the existing metric robot_pose API remains independent and optional. */
 #include "polar_align.h"
@@ -8,7 +6,7 @@ volatile PolarAlignStatus polar_align = {.configured = 1U,
                                          .extension_gain = 2.0f,
                                          .max_angle_rad = 0.02f,
                                          .max_pulses = 100.0f};
-#if defined(ZDT42_VISION_TARGET)
+#if defined(ROBOT_VISION_DEBUG_TARGET)
 #include "robot_config.h"
 #include "dm4310.h"
 #include "zdt42_can.h"
@@ -22,7 +20,7 @@ volatile PolarAlignStatus polar_align = {.configured = 1U,
 #include <string.h>
 static uint32_t processed, last_move_ms, move_started_ms, baseline6, baseline_dm;
 static uint32_t session = 1000U, started_ms, first_frame;
-static bool moving, stopped = true;
+static bool moving, stopped = true, single_step;
 static uint32_t heartbeat_ms;
 static uint8_t target_color;
 static float start_q;
@@ -82,6 +80,9 @@ int32_t PolarAlign_Command(const uint8_t *p)
     }
     if (op == 3U)
     {
+        stopped = false;
+        Hold();
+        (void)Zdt42_Request(ZDT42_STOP, 5U, 0, 0, 0);
         ControlMode_Release();
         return 1;
     }
@@ -105,20 +106,22 @@ int32_t PolarAlign_Command(const uint8_t *p)
         polar_align.configured = 1U;
         return 1;
     }
-    if (op != 2U || !(p[2] == 'R' || p[2] == 'G' || p[2] == 'B'))
+    if ((op != 2U && op != 5U) || !(p[2] == 'R' || p[2] == 'G' || p[2] == 'B'))
         return -1;
+    if(p[3]!=0U&&p[3]!=2U&&p[3]!=4U)return -1;
     if (!polar_align.configured)
         return -21;
     if (!DmFresh() || !AxisFresh(4) || !AxisFresh(5) ||
         !Dm4310_PositionAllowed(dm4310.position_rad))
         return -4;
+    if(fabsf(dm4310.velocity_rad_s)>.08f || abs(zdt42_status[4].speed_rpm)>1 || abs(zdt42_status[5].speed_rpm)>1) return -13;
     ControlMode_Release();
     ControlMode_Claim(CONTROL_ALIGN);
     if (++session == 0U)
         session = 1000U;
     BlockVision_SetSession(session);
     /* Read camera frames/stability only; never grant its old chassis actuator. */
-    BlockVision_BeginPhase(2U, p[2], false, false);
+    BlockVision_BeginPhase(p[3]==4U?4U:2U, p[2], false, false);
     processed = first_frame = block_vision.frames;
     last_move_ms = started_ms = heartbeat_ms = HAL_GetTick();
     moving = false;
@@ -127,6 +130,7 @@ int32_t PolarAlign_Command(const uint8_t *p)
     start_q = dm4310.position_rad;
     start_pulses = (double)zdt42_status[5].position_deg * PICKUP_PULSES_PER_REV / 360.0;
     target_color = p[2];
+    single_step = op == 5U;
     polar_align.observation_height_deg = zdt42_status[4].position_deg;
     polar_align.state = 1U;
     polar_align.fault = 0U;
@@ -177,6 +181,8 @@ void PolarAlign_Update(void)
         Fault(9U);
         return;
     }
+    polar_align.dx = block_vision.dx;
+    polar_align.dy = block_vision.dy;
     bool valid = block_vision.color == target_color &&
                  (block_vision.state == 1U || block_vision.state == 2U);
     if (!valid)
@@ -199,6 +205,12 @@ void PolarAlign_Update(void)
             abs(zdt42_status[5].speed_rpm) > 1)
             return;
         moving = false;
+        if (single_step)
+        {
+            Hold();
+            polar_align.state = 4U;
+            return;
+        }
     }
     if (processed == block_vision.frames)
         return;

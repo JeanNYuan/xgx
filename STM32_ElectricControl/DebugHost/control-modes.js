@@ -8,7 +8,7 @@ function reset(){clearTimeout(timer);timer=null;waiting=null;heartbeatBusy=false
 function render(){
  const live=valid(),s=controlSnapshot,locked=!!snapshot?.latched;
  for(const [id,m]of [["controlManual",0],["controlLine",1],["controlAuto",2]]){
-  const b=document.getElementById(id);b.disabled=!live||locked||!!waiting||(m!==0&&(actionBusy||!!window.XgxGroups?.locked()));b.classList.toggle("active",live&&s.mode===m);
+  const b=document.getElementById(id);b.disabled=!live||locked||!!waiting||(m===2&&!!window.XgxPolarAlign?.supported())||(m!==0&&(actionBusy||!!window.XgxGroups?.locked()));b.classList.toggle("active",live&&s.mode===m);
  }
  text("controlCurrent",live?(names[s.mode]??s.mode):"等待支持模式切换的新固件");
  if(live)text("mode",locked?"已锁存失能":names[s.mode]??s.mode);

@@ -2,6 +2,21 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "ROBOT_VISION_DEBUG — 独立视觉对准调试",
+      "type": "emberprobe",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/MDK-ARM",
+      "executable": "${workspaceFolder}/MDK-ARM/vision_debug/xiaogongxun_vision_debug.elf",
+      "loadFiles": [
+        {
+          "file": "${workspaceFolder}/MDK-ARM/vision_debug/xiaogongxun_vision_debug.elf",
+          "format": "elf"
+        }
+      ],
+      "preLaunchTask": "Keil: build ROBOT_VISION_DEBUG",
+      "runToEntryPoint": "main"
+    },
+    {
       "name": "ROBOT_MISSION — 整车视觉联调",
       "type": "emberprobe",
       "request": "launch",

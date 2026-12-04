@@ -5,6 +5,9 @@
 #include "robot_pose.h"
 #include "control_mode.h"
 #include "pickup_cycle.h"
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+#include "polar_align.h"
+#endif
 #include "usart.h"
 #include "chassis.h"
 #include "hiwonder_servo.h"
@@ -97,7 +100,7 @@ static bool Queue(uint8_t kind, uint32_t sequence, const uint8_t *payload, uint1
        an ACK must not be dropped behind periodic telemetry. */
     uint8_t free_slots = (uint8_t)((tx_tail + TX_SLOTS - tx_head - 1U) % TX_SLOTS);
     if ((kind == 0x20U || kind == 0x21U || kind == 0x22U || kind == 0x23U || kind == 0x24U ||
-         kind == 0x25U || kind == 0x26U || kind == 0x27U || kind == 0x28U) &&
+         kind == 0x25U || kind == 0x26U || kind == 0x27U || kind == 0x28U || kind == 0x29U) &&
         free_slots <= 2U)
     {
         ++debug_uart.telemetry_skipped;
@@ -165,6 +168,12 @@ static void Command(void)
         Ack(sequence, action, 1, true);
         return;
     }
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    if(action==36U && p[1]==3U){
+        if(awaiting){Ack(waiting_sequence,waiting_action,-3,true);awaiting=false;}
+        ++debug_uart.valid_commands;Ack(sequence,action,PolarAlign_Command(p),true);return;
+    }
+#endif
     if (awaiting || robot_can.request != ROBOT_IDLE)
     {
         Ack(sequence, action, -2, true);
@@ -176,6 +185,9 @@ static void Command(void)
         return;
     }
 #if defined(ZDT42_VISION_TARGET)
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    if(action==36U){++debug_uart.valid_commands;Ack(sequence,action,PolarAlign_Command(p),true);return;}
+#endif
     if (action == ROBOT_CONTROL_MODE)
     {
         ++debug_uart.valid_commands;
@@ -505,6 +517,20 @@ static void MissionTelemetry(uint32_t now)
     Put32(c + 40, block_vision.frames);
     Put32(c + 44, 1U | ((pickup_cycle.step + 1U) << 8) | (pickup_cycle.count << 16) | (pickup_cycle.state << 24));
     (void)Queue(0x27U, now, c, sizeof(c));
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    uint8_t a[84]={0};
+    Put32(a,1U);Put32(a+4,now);Put32(a+8,polar_align.state);Put32(a+12,polar_align.fault);
+    Put32(a+16,polar_align.configured);Put32(a+20,polar_align.moves);
+    PutFloat(a+24,polar_align.theta_gain);PutFloat(a+28,polar_align.extension_gain);
+    PutFloat(a+32,polar_align.max_angle_rad);PutFloat(a+36,polar_align.max_pulses);
+    PutFloat(a+40,polar_align.goal_rad);Put32(a+44,(uint32_t)polar_align.goal_pulses);
+    Put32(a+48,(uint32_t)block_vision.dx);Put32(a+52,(uint32_t)block_vision.dy);
+    Put32(a+56,block_vision.frames);Put32(a+60,now-block_vision.last_frame_ms);
+    PutFloat(a+64,dm4310.position_rad);PutFloat(a+68,zdt42_status[5].position_deg*3200.0f/360.0f);
+    Put32(a+72,block_vision.color);Put32(a+76,block_vision.state);Put32(a+80,block_vision.vision_phase);
+    (void)Queue(0x29U,now,a,sizeof(a));
+#endif
+
 }
 #endif
 void DebugUart_Init(UART_HandleTypeDef *uart)
@@ -573,6 +599,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
 }
 void DebugUart_Poll(void)
 {
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    /* Explicit manual debug mode only; production workflow never polls this controller. */
+    PolarAlign_Update();
+#endif
     if (!port)
     {
         return;

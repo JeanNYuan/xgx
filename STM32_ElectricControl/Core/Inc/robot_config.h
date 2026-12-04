@@ -3,7 +3,9 @@
 
 /* Mechanical calibration remains in chassis.h and robot_pose.h. These are
  * workflow/vision parameters only; change one stage without editing others. */
+#ifndef ROBOT_AUTO_START
 #define ROBOT_AUTO_START 1
+#endif
 #define ROBOT_BOOT_WAIT_MS 5000U
 #define ROBOT_APPROACH_MM_S 120.0f
 #define ROBOT_CRUISE_MM_S 360.0f

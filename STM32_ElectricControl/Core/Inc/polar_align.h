@@ -1,5 +1,3 @@
-/* RESERVED: not in the Keil source list, main loop, command dispatcher or HTML entry.
- * Enable only after the user requests integration and physical sign checks. */
 #ifndef POLAR_ALIGN_H
 #define POLAR_ALIGN_H
 #include <stdbool.h>

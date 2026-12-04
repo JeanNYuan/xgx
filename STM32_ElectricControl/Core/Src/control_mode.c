@@ -13,6 +13,9 @@ volatile uint32_t middle_watch_debug;
 #include "mission.h"
 #include "chassis.h"
 #include "pickup_cycle.h"
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+#include "polar_align.h"
+#endif
 
 static uint32_t stage_started_ms, last_run_ms, frame_baseline;
 static uint32_t heartbeat_ms, session;
@@ -35,6 +38,9 @@ static void Stage(AutoStage next)
 void ControlMode_Release(void)
 {
     /* This is the single cancellation boundary for every automatic owner. */
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    PolarAlign_Stop();
+#endif
     PickupCycle_Cancel();
     RobotCan_ReleaseManualChassis();
     robot_can.vision_enabled = 0U;
@@ -57,6 +63,9 @@ void ControlMode_Init(void)
 
 void ControlMode_Claim(uint32_t owner)
 {
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    PolarAlign_Stop();
+#endif
     PickupCycle_Cancel();
     host_controlled = false;
     Owner(owner);
@@ -104,6 +113,9 @@ int32_t ControlMode_Select(uint32_t mode, float speed, float cruise)
         heartbeat_ms = HAL_GetTick();
         return 1;
     }
+#if defined(ROBOT_VISION_DEBUG_TARGET)
+    if (mode == CONTROL_AUTO) return -31;
+#endif
     if (mode > CONTROL_AUTO)
         return -1;
     if (mode == CONTROL_MANUAL)
