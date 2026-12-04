@@ -18,6 +18,10 @@ volatile ControlModeStatus control_mode;
 volatile RobotCanCommand robot_can;
 static uint32_t tick=1000,dm_moves,axis_moves,stops,session_id;
 static uint8_t requested_color;
+static unsigned line_runs;
+void LineFollow_SetSimulated(bool b){assert(!b);}
+void LineFollow_SetSession(uint32_t s){assert(s==0);}
+void LineFollow_SendRun(void){line_runs++;}
 uint32_t HAL_GetTick(void){return tick;}
 void Chassis_Stop(void){stops++;}
 bool Mission_IsActive(void){return false;}
@@ -55,7 +59,9 @@ int main(void){
  before=stops;assert(command(3,0)==1&&stops>before&&control_mode.mode==0);
  reset();control_mode.mode=CONTROL_AUTO;assert(command(2,'R')==-30);control_mode.mode=0;dm4310.safety_fault=1;assert(command(2,'R')==-4);
  reset();dm4310.online=0;zdt42_status[4].online=zdt42_status[5].online=0;
+ assert(command(7,0)==1&&line_runs==1&&control_mode.mode==CONTROL_MANUAL&&!dm_moves&&!axis_moves);
  uint8_t observe[32]={36,6,'R',2};assert(PolarAlign_Command(observe)==1&&polar_align.state==5);
+ assert(command(7,0)==1&&line_runs==2&&polar_align.state==5&&requested_color=='R');
  frame('R',50,-20,1,1);assert(polar_align.dx==50&&polar_align.dy==-20&&!dm_moves&&!axis_moves);
  for(unsigned i=0;i<100;i++){assert(command(4,0)==1);frame('R',30,10,1,1);}
  assert(polar_align.state==5&&!dm_moves&&!axis_moves);

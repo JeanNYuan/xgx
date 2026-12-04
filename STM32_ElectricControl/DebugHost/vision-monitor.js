@@ -1,4 +1,4 @@
-/* Read-only monitor of existing F407 telemetry. Never sends serial commands. */
+/* Passive telemetry monitor; explicit camera-start button sends RUN without arming chassis motion. */
 (function(){
 "use strict";
 const panel=document.createElement("section");panel.id="visionData";panel.className="panel";
@@ -30,7 +30,7 @@ panel.innerHTML=`<style>
 <div class="vm-bottom"><span class="hint">最近30秒：青色dx，黄色dy；目标丢失或数据过期时断开曲线。目标为0，容差参考dx±6、dy±8px。</span>
 <div class="actions"><button id="vmPause">暂停记录</button><button id="vmExport">导出视觉CSV</button><button id="vmClear">清空记录</button></div></div>
 <details><summary>查看字段摘要</summary><pre id="vmFields">等待数据</pre><p class="hint">这里是F407回传的解析字段，不冒充K230原始串口字符串。上位机约5Hz取样；帧累计可用于判断实际接收频率。aligned只表示视觉对准标记，不代表夹爪已抓牢。</p></details>
-</div><div class="vm-camera"><h3>巡线视觉 · USART3</h3><div class="vm-grid">
+</div><div class="vm-camera"><h3>巡线视觉 · USART3</h3><div class="actions"><button id="vmLineStart">只开启巡线数据流 · 底盘不动</button></div><p class="hint">先返回手动停车。此按钮只让F407向巡线K230发送$RUN，不启动底盘循迹；可以与物块“只识别”同时使用。</p><div class="vm-grid">
 <div class="vm-item"><small>巡线K230 · USART3</small><strong id="vmLineLink">—</strong></div>
 <div class="vm-item"><small>巡线帧累计</small><strong id="vmLineFrames">—</strong></div>
 <div class="vm-item"><small>巡线 error 原值</small><strong id="vmLineError">—</strong></div>
@@ -57,6 +57,7 @@ function age(){return latest?latest.blockAge+Math.max(0,now()-receivedAt):Infini
 function visionLive(){return !!writer&&!!fresh()&&!!latest&&now()-receivedAt<1200&&latest.blockFrames>0&&age()<500;}
 function targetValid(){return visionLive()&&[82,71,66].includes(latest.blockColor)&&[1,2].includes(latest.blockState);}
 function render(){
+ el("vmLineStart").disabled=!writer||!fresh()||!window.XgxPolarAlign?.supported();
  const linked=!!writer&&!!fresh(),packetFresh=linked&&latest&&now()-receivedAt<1200,live=visionLive(),valid=targetValid();
  const text=!writer?"串口未连接":!linked?"F407无新反馈":!latest?(baseData?.firmware===1?"当前ROBOT_CAN未提供物块视觉回传":"等待视觉状态包"):!packetFresh?"视觉状态回传超时":!latest.blockFrames?"等待视觉首帧":!live?"视觉数据断流":valid?"视觉在线 · 有目标":"视觉在线 · 当前无目标";
  set("vmLink",text);el("vmLink").style.color=live?"#56dac4":"#ffbc87";
@@ -79,8 +80,8 @@ function render(){
  set("vmLineState",ls?lineNames[ls.state]??ls.state??"—":"—");
  const lineFresh=linked&&baseData&&now()-baseAt<1200;
  set("vmLineError",rich?line.error:lineFresh?baseData.line.error:"—");set("vmLineSteer",rich?line.steer:lineFresh?baseData.line.steer:"—");
- set("vmLineFlags",rich?line.seq+" / 0x"+line.flags.toString(16):"需更新固件");
- set("vmLineErrors",rich?line.bytes+" / "+line.bad:"需更新固件");
+ set("vmLineFlags",rich?line.seq+" / 0x"+line.flags.toString(16):"等待巡线诊断包");
+ set("vmLineErrors",rich?line.bytes+" / "+line.bad:"等待巡线诊断包");
  set("vmLineValidity",!lineLive?"巡线没有新鲜数据，旧偏差不能用于判断当前方向。":rich&&(line.flags&2)?"巡线通信在线；视觉标记丢线，当前error不可当作有效线位置。":"巡线通信在线；底盘控制状态独立显示，停车不会被误判为相机离线。");
  el("vmLineExport").disabled=lineRows.length===0;
  el("vmExport").disabled=rows.length===0;
@@ -139,6 +140,10 @@ el("vmExport").onclick=()=>{
 el("vmLineExport").onclick=()=>{
  if(!lineRows.length)return;const keys=Object.keys(lineRows[0]);const csv="\ufeff"+keys.join(",")+"\r\n"+lineRows.map(r=>keys.map(k=>r[k]).join(",")).join("\r\n");
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download="xgx-line-"+Date.now()+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+el("vmLineStart").onclick=async()=>{
+ try{const p=new Uint8Array(32);p[0]=36;p[1]=7;await send(36,p);notify("已发送巡线$RUN，底盘不启动；观察帧数是否增加。K230尚未启动完成时可稍后再点一次。");}
+ catch(e){notify(e.message,true);log(e.message);}
 };
 window.XgxVisionMonitor={receive,receiveLine,base,reset};setInterval(()=>{render();draw();drawLine();},250);render();
 if(location.hash==="#vision-data")panel.scrollIntoView({block:"start"});

@@ -15,6 +15,7 @@ volatile PolarAlignStatus polar_align = {.configured = 1U,
 #include "robot_can.h"
 #include "mission.h"
 #include "chassis.h"
+#include "line_follow.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +91,19 @@ int32_t PolarAlign_Command(const uint8_t *p)
         return -3;
     if (Mission_IsActive() || control_mode.mode == CONTROL_AUTO)
         return -30;
+    if (op == 7U)
+    {
+        /* Start perception only: never call LineFollow_Start/arm the chassis,
+         * and do not interrupt concurrent block-camera observation. */
+        if (robot_can.vision_enabled ||
+            !(control_mode.mode == CONTROL_MANUAL ||
+              (control_mode.mode == CONTROL_ALIGN && polar_align.state == 5U)))
+            return -30;
+        LineFollow_SetSimulated(false);
+        LineFollow_SetSession(0U);
+        LineFollow_SendRun();
+        return 1;
+    }
     if (op == 1U)
     {
         if (polar_align.state == 1U || polar_align.state == 2U || polar_align.state == 5U)
