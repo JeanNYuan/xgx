@@ -28,7 +28,8 @@ static void walk(float goal,float speed){
   Dm4310_Poll();float next=dm4310.position_rad;
   if(last_id==257)memcpy(&next,last_data,4);
   float q=dm4310.position_rad;
-  assert(fabsf(next-q)<=0.151f);
+  assert(fabsf(next-goal)<0.00001f);
+  float sent_speed;memcpy(&sent_speed,last_data+4,4);assert(sent_speed==speed);
   assert(goal>=q-0.001f?next>=q-0.001f:next<=q+0.001f);
   float step=speed*.02f,delta=next-q;
   q+=fminf(step,fmaxf(-step,delta));tick+=20;feed(1,q,0);
@@ -38,7 +39,7 @@ static void walk(float goal,float speed){
  assert(!"route failed to converge");
 }
 int main(void){
- start(-1.63f);walk(-4.2f,.5f);walk(-1.63f,.5f);
+ start(-1.63f);walk(-4.2f,5.0f);walk(-1.63f,5.0f);
  assert(!Dm4310_SetPosition(1,1)&&!Dm4310_SetPosition(-5.1f,1));
  start(-4.2f);assert(Dm4310_SetPosition(-1.63f,1));Dm4310_Poll();
  tick+=20;feed(1,-4.05f,0);tick+=20;feed(1,-4.20f,0);
@@ -53,5 +54,5 @@ int main(void){
  assert(dm4310.safety_fault==4&&!streaming);
  before=position_frames;tick+=20;feed(1,-2,0);assert(position_frames==before);
  start(0);walk(-1.63f,.5f); /* Initial zero can enter the negative working interval. */
- puts("PASS: monotonic -1.63 -> -4.2 -> -1.63, <=0.15rad waypoints, wrong-direction/lower-limit/jump/stale latching, no auto replay, zero-start route");
+ puts("PASS: monotonic -1.63 -> -4.2 -> -1.63, direct final target and unchanged 5rad/s speed, wrong-direction/lower-limit/jump/stale latching, no auto replay, zero-start route");
 }

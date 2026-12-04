@@ -58,8 +58,7 @@ static bool Special(uint8_t code)
 }
 
 
-/* Cable-safe continuous coordinate route. No modulo/shortest-angle remapping. */
-#define DM_ROUTE_LOOKAHEAD_RAD 0.15f
+/* Direct numeric position targets; feedback guards remain active. */
 #define DM_ROUTE_DEVIATION_RAD 0.12f
 static float route_start, route_best, route_previous;
 static int route_direction;
@@ -384,12 +383,9 @@ void Dm4310_Poll(void)
     else if (streaming && now - last_tx_ms >= 20U)
     {
         uint8_t data[8];
-        /* Small same-direction waypoints prevent shortest-path full turns.
-           Velocity remains the requested POS_VEL limit; no acceleration ramp. */
-        float delta = target_position - dm4310.position_rad;
-        float commanded_position = dm4310.position_rad +
-            fminf(DM_ROUTE_LOOKAHEAD_RAD, fmaxf(-DM_ROUTE_LOOKAHEAD_RAD, delta));
-        memcpy(data, &commanded_position, 4U);
+        /* Send the final target and requested POS_VEL speed limit unchanged.
+           No rolling waypoint or software acceleration ramp. */
+        memcpy(data, &target_position, 4U);
         memcpy(data + 4, &target_velocity, 4U);
         last_tx_ms = now;
         (void)Send(0x100U + DM4310_CAN_ID, data);
